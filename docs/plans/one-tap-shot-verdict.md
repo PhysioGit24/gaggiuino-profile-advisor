@@ -151,7 +151,7 @@ File: `web.py`
 - [x] `rateBlock`: compared shot and three buttons first, then the grind box. Stars,
   notes, yield, profile and "Save & update" go under a "More" toggle, open if the shot
   already has a rating or notes.
-- [x] No previous shot: "First shot of this coffee. Next time I'll ask how it compares."
+- [x] No previous shot: "No recent shot of this coffee to compare with. Next time I'll ask how it compares."
   Unassigned: "Assign this shot to a coffee to compare it."
 - [x] Pre-fill the grind box from the previous shot, labelled "same as last time". If the
   previous diagnosis said to change the grind, leave it empty with the placeholder

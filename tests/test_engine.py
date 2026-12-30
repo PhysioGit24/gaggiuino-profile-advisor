@@ -560,6 +560,30 @@ def test_a_winner_missing_from_the_library_skips_the_warning():
     assert "grind may be the cause" not in rec["rationale"]
 
 
+def test_judged_shots_that_do_not_count_are_not_called_unjudged():
+    for records, said in (
+        ([_s(1, rating=3)], "once and it doesn't count as a good one yet, "),
+        ([_s(1, verdict="same"), _s(2)], "2 times and none counts as a good one yet, "),
+    ):
+        d = pathlib.Path(tempfile.mkdtemp())
+        coffee = _coffee(roastLevel="light")
+        for record in records:
+            shots.save_shot(d, coffee["id"], record)
+        assert engine.recommend(coffee, _library(), d)["rationale"].startswith(
+            f"You've pulled this coffee {said}so this comes from the rules.")
+
+
+def test_a_shot_in_two_files_keeps_the_rating_on_either_copy():
+    coffee = _coffee(name="Two Copies", roastLevel="light")
+    first, second = engine._shot_lookup_ids(coffee)
+    for rated, plain in ((first, second), (second, first)):
+        d = pathlib.Path(tempfile.mkdtemp())
+        shots.save_shot(d, rated, _s(1, rating=5))
+        shots.save_shot(d, plain, _s(1))
+        (only,) = engine._bean_shots(d, coffee)
+        assert only["rating"] == 5
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

@@ -978,10 +978,11 @@ class Watcher:
             "machineProfileId": s.get("profileId"),
             "settings": self._settings(
                 "" if machine_name else active.get("profileSource") or "",
-                machine_name or active.get("profileName") or ""),
+                machine_name or active.get("profileName") or "",
+                on_machine=bool(machine_name)),
         }
 
-    def _settings(self, source: str, name: str) -> dict[str, Any]:
+    def _settings(self, source: str, name: str, on_machine: bool) -> dict[str, Any]:
         """What the profile is set to as the shot starts, from the local copy.
 
         Read now because a later push overwrites it under the same name.
@@ -991,6 +992,12 @@ class Watcher:
         try:
             if machine.load_profile_file(self.data_dir, source, name) is None:
                 source = machine.profile_source_of(self.data_dir, name) or ""
+            copies = [s for s in ("pushed", "stock")
+                      if machine.load_profile_file(self.data_dir, s, name)]
+            # A touchscreen edit shows up as a newer `stock` copy after a sync.
+            if on_machine and len(copies) == 2:
+                source = max(copies, key=lambda s: (
+                    self.data_dir / "profiles" / s / machine.safe_filename(name)).stat().st_mtime)
             profile = machine.load_profile_file(self.data_dir, source, name)
             if profile:
                 key = machine.structural_key(profile).encode("utf-8")

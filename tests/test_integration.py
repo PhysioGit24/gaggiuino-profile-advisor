@@ -301,6 +301,25 @@ def test_the_profile_key_ignores_dose_and_yield_and_survives_truncation():
     assert saved["anomalies"] == ["truncated"] and keys[0] == keys[1]
 
 
+def test_the_newer_of_the_pushed_and_stock_copies_gives_the_settings():
+    import os
+
+    raw = json.loads(BLOOMING_RAW.read_text())
+    profile = sync.normalize_profile(raw, "community")
+    for newer, expected in (("stock", 40), ("pushed", 45)):
+        data_dir = pathlib.Path(tempfile.mkdtemp())
+        for source, grams, dose in (("pushed", 45, 18), ("stock", 40, 16)):
+            machine._save_both(data_dir, source, raw["name"],
+                               {**profile, "targetWeightGrams": grams},
+                               {**raw, "recipe": {"coffeeIn": dose}})
+            path = data_dir / "profiles" / source / machine.safe_filename(raw["name"])
+            os.utime(path, (2000, 2000) if source == newer else (1000, 1000))
+        settings = _finished_shot(data_dir, raw["name"])["settings"]
+        assert settings["targetYieldGrams"] == expected, (newer, settings)
+        assert settings["doseGrams"] == (16 if newer == "stock" else 18)
+        assert machine.resolve_profile(data_dir, "machine", raw["name"])["targetWeightGrams"] == 45
+
+
 def test_a_failed_settings_lookup_still_saves_the_shot():
     real = machine.load_profile_file
 
@@ -555,6 +574,14 @@ def test_a_verdict_is_saved_changed_cleared_and_checked():
         assert saved()["grindSetting"] == "11"
         assert post("rate", timestamp=second, grindSetting="").status_code == 200
         assert saved() == {}
+
+        # The grind's own Save sends nothing else, so nothing else changes.
+        kept = {"rating": 4, "notes": "sweet", "yieldGrams": 36.5, "profileName": "Zer0"}
+        assert post("rate", timestamp=second, **kept).status_code == 200
+        assert post("rate", timestamp=second, grindSetting="8", grindSource="typed").status_code == 200
+        rec = shots.list_shots(data_dir)[0]
+        assert {k: rec[k] for k in kept} == kept and rec["grindSetting"] == "8"
+        assert post("rate", timestamp=second, grindSetting="").status_code == 200
 
         for bad, status in (
             ({**answer, "verdict": "great"}, 400),

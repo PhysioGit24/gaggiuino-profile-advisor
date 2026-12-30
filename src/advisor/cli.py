@@ -763,7 +763,8 @@ def cmd_diagnose(args: argparse.Namespace) -> None:
     if args.notes is not None:
         updates["notes"] = args.notes
     if args.grind is not None:
-        updates["grindSetting"] = args.grind
+        updates["grindSetting"] = args.grind.strip() or None
+        updates["grindSource"] = "typed" if updates["grindSetting"] else None
     if getattr(args, "yield_grams", None) is not None:
         updates["yieldGrams"] = args.yield_grams
     if getattr(args, "profile", None):

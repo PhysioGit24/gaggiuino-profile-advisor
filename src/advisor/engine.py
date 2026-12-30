@@ -740,8 +740,12 @@ def recommend(
         history = _bean_shots(data_dir, coffee)
         pulls = sum(not shots_mod.blocking_anomalies(s) for s in history)
         if pulls:
-            said = ("once but haven't said if it was good" if pulls == 1
-                    else f"{pulls} times but haven't said which was good")
+            if any(s.get("rating") is not None or s.get("verdict") for s in history):
+                said = ("once and it doesn't count as a good one yet" if pulls == 1
+                        else f"{pulls} times and none counts as a good one yet")
+            else:
+                said = ("once but haven't said if it was good" if pulls == 1
+                        else f"{pulls} times but haven't said which was good")
             parts.insert(0, f"You've pulled this coffee {said}, so this comes from the rules.")
         if winner and history:
             picked = next((p for p in profiles if p.get("name") == winner["name"]

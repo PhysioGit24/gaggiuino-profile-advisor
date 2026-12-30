@@ -195,7 +195,8 @@ before the shot is saved. Each shot records how it ended (`endedOn`) and how muc
 tail was cut (`trimmedSamples`). `settings` (`profileKey`, `targetYieldGrams`,
 `doseGrams`) is read from the local profile copy as the shot starts, because a later
 push overwrites it; unknown values are null, and an edit made on the machine and not
-synced isn't seen. Tunable per run with `recommend capture
+synced isn't seen (after a sync the newer of the `pushed` and `stock` copies is
+read). Correcting the shot's profile sets the three to null. Tunable per run with `recommend capture
 --idle-timeout / --max-shot / --activity-arm`.
 
 A shot's `anomalies` list means "this record is not to be trusted", and only a

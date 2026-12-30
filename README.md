@@ -206,7 +206,8 @@ its curve open, asking one question: **better, same or worse** than the last one
 The shot it means is named ("yesterday 09:12, 36 g in 26 s"): the newest earlier
 shot of the same coffee, at most 14 days older, that capture didn't flag. One tap
 saves; the same button again clears it. The grind box already holds last time's
-number (left empty when last time's advice was to move the grinder). A rating, a
+number (left empty when last time's advice was to move the grinder); type another
+and a **Save** button appears beside it. A rating, a
 note, the yield and the profile are under **More**; **"Save & update"** there
 refines the diagnosis. A shot rated 4 or 5 with no complaint (sour, bitter,
 astringent, thin, flat) is never told to change anything. Press the push button, **"Not this time"** or **"Got it"**, and it collapses into a one-liner in the list below — so the top of the
@@ -276,7 +277,8 @@ are written. Nothing in this project learns from the file.
 
 Dose, target yield and profile are recorded as each shot starts, from **this app's
 local copy** of the profile. An edit made on the machine's touchscreen and not synced
-(`recommend sync`) isn't seen.
+(`recommend sync`) isn't seen; once synced, the newer of the pushed and synced
+copies is used. Correcting a shot's profile makes those three unknown.
 
 ### Starting the machine (smart plug)
 

@@ -359,7 +359,8 @@ data/
 
 A shot also carries `settings` (`profileKey`, a hash of the profile's phases,
 `targetYieldGrams`, `doseGrams`), read from the local profile copy as it starts, so
-an unsynced touchscreen edit isn't seen. The answer to "better, same or worse?" is
+an unsynced touchscreen edit isn't seen (the newer of the `pushed` and `stock`
+files wins). Changing the shot's profile nulls them. The answer to "better, same or worse?" is
 `verdict` plus `comparedTo`, fixed when given; `grindSource` says whether the grind
 number was typed or carried over. All are optional: a shot without them is simply
 unanswered. The check and the write share one `jsonfile.lock`, so a shot landing in

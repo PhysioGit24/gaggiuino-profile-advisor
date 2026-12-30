@@ -981,6 +981,36 @@ def test_export_of_an_empty_log_and_a_bad_path():
     assert not (d / "missing").exists()
 
 
+def test_correcting_the_profile_forgets_the_old_settings():
+    d = pathlib.Path(tempfile.mkdtemp())
+    had = {"profileKey": "abc", "targetYieldGrams": 36.0, "doseGrams": 18}
+    shots.save_shot(d, "bean", {"timestamp": "1", "profileName": "A", "settings": had})
+    shots.save_shot(d, "bean", {"timestamp": "2", "profileName": "A"})
+    assert shots.annotate_shot(d, "1", profileName="A", rating=4)["settings"] == had
+    assert shots.annotate_shot(d, "1", profileName="B")["settings"] == dict.fromkeys(had)
+    assert "settings" not in shots.annotate_shot(d, "2", profileName="B")
+
+
+def test_a_grind_given_on_the_command_line_is_typed():
+    import contextlib
+    import io
+
+    from advisor import cli
+
+    d = pathlib.Path(tempfile.mkdtemp())
+    shots.save_shot(d, "bean", {"timestamp": "1", "grindSetting": "9", "grindSource": "carried"})
+    argv = sys.argv
+    try:
+        for grind, expected in (("12", ("12", "typed")), ("", (None, None))):
+            sys.argv = ["recommend", "diagnose", "--data-dir", str(d), "--grind", grind]
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.main()
+            (saved,) = shots.list_shots(d)
+            assert (saved.get("grindSetting"), saved.get("grindSource")) == expected, saved
+    finally:
+        sys.argv = argv
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

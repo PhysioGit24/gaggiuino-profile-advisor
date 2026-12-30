@@ -270,6 +270,10 @@ def annotate_shot(data_dir: pathlib.Path, timestamp: str, **fields: Any) -> dict
             for shot in doc.get("shots", []):
                 if shot.get("timestamp") != timestamp:
                     continue
+                # Settings were the old profile's: unknown now, never a guess.
+                name = fields.get("profileName")
+                if name and name != shot.get("profileName") and shot.get("settings"):
+                    shot["settings"] = dict.fromkeys(shot["settings"])
                 for key, value in fields.items():
                     if value is None:
                         shot.pop(key, None)   # explicit None clears

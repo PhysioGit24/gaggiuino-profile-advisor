@@ -163,6 +163,7 @@ _PAGE = """<!doctype html>
   .vbtn:disabled { opacity:.45; cursor:default; }
   .grindrow { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   .grindrow input.grind { width:130px; }
+  .gsave { min-height:44px; }
   .more { margin-top:4px; }
   .more summary { line-height:44px; cursor:pointer; color:var(--muted); font-weight:600; font-size:13px; }
   .stars { display:flex; gap:7px; }
@@ -1203,7 +1204,7 @@ function verdictRow(s) {
     return `<div class="muted" style="margin-bottom:10px">Assign this shot to a coffee to compare it.</div>
       <button class="btn assignBtn" data-ts="${ts}" style="margin-bottom:10px">Assign to the active coffee</button>`;
   const p = s.previous;
-  if (!p) return `<div class="muted" style="margin-bottom:10px">First shot of this coffee. Next time I'll ask how it compares.</div>`;
+  if (!p) return `<div class="muted" style="margin-bottom:10px">No recent shot of this coffee to compare with. Next time I'll ask how it compares.</div>`;
   return `<div style="margin-bottom:8px">How was it next to ${esc(comparedLine(p))}?</div>
     <div class="vrow" role="group" aria-label="Compared with that shot">${
       [["better", "Better"], ["same", "Same"], ["worse", "Worse"]].map(([v, label]) =>
@@ -1215,14 +1216,26 @@ function verdictRow(s) {
 // time's advice was to move the grinder: then an old number is likely wrong.
 function grindRow(s) {
   const ts = esc(s.timestamp || ""), p = s.previous || {};
-  const own = s.grindSetting || "", typed = draft(s.timestamp).grind;
-  const carried = own || p.grindChangeAdvised ? "" : p.grindSetting || "";
+  const own = s.grindSetting || "", {grind: typed, emptied} = draft(s.timestamp);
+  const carried = own || emptied || p.grindChangeAdvised ? "" : p.grindSetting || "";
   const value = typed ?? (own || carried);
   const same = typed === undefined && (carried || (own && s.grindSource === "carried"));
   const hint = !own && p.grindChangeAdvised && p.grindSetting ? `was ${p.grindSetting} — now?` : "grind";
-  return `<label class="grindrow"><span class="muted">Grind</span>
-    <input class="grind" data-ts="${ts}" dir="ltr" placeholder="${esc(hint)}" value="${esc(value)}">
-    <span class="muted samelast">${same ? "same as last time" : ""}</span></label>`;
+  return `<div class="grindrow"><label class="grindrow"><span class="muted">Grind</span>
+      <input class="grind" data-ts="${ts}" dir="ltr" placeholder="${esc(hint)}" value="${esc(value)}"></label>
+    <button class="btn gsave" data-ts="${ts}"${unsaved(s, typed) ? "" : " hidden"}>Save</button>
+    <span class="muted samelast">${same ? "same as last time" : ""}</span></div>`;
+}
+
+const unsaved = (s, typed) => typed !== undefined && typed.trim() !== (s.grindSetting || "");
+
+// After a save. A box you emptied stays empty: last time's number mustn't come
+// back and be saved as carried.
+function grindSaved(ts) {
+  const d = {...draft(ts)};
+  if (d.grind !== undefined && !d.grind.trim()) d.emptied = true;
+  delete d.grind;
+  drafts.set(ts, d);
 }
 
 // What a save sends about the grind. An untouched empty box sends nothing.
@@ -1364,7 +1377,10 @@ function wireShot(scope, s) {
   for (const [cls, key] of [["grind","grind"], ["notes","notes"], ["yield","yield"], ["prof","prof"]])
     scope.querySelectorAll(`.${cls}[data-ts="${ts}"]`).forEach(x => x.oninput = () => {
       keep(key, x.value);
-      if (key === "grind") x.parentNode.querySelector(".samelast").textContent = "";
+      if (key !== "grind") return;
+      const row = x.closest("div");
+      row.querySelector(".samelast").textContent = "";
+      row.querySelector(".gsave").hidden = !unsaved(s, x.value);
     });
   scope.querySelectorAll(`.star[data-ts="${ts}"]`).forEach(b => b.onclick = () => {
     scope.querySelectorAll(`.star[data-ts="${ts}"]`).forEach(x => x.classList.remove("on"));
@@ -1374,6 +1390,7 @@ function wireShot(scope, s) {
   scope.querySelectorAll(`.more[data-ts="${ts}"] summary`).forEach(x =>
     x.onclick = () => moreOpen.set(ts, !x.parentNode.open));
   scope.querySelectorAll(`.vbtn[data-ts="${ts}"]`).forEach(b => b.onclick = () => saveVerdict(scope, s, b));
+  scope.querySelectorAll(`.gsave[data-ts="${ts}"]`).forEach(b => b.onclick = () => saveGrind(scope, s, b));
   scope.querySelectorAll(`.rsave[data-ts="${ts}"]`).forEach(b => b.onclick = () => rateShot(scope, s, b));
   scope.querySelectorAll(`.rchart[data-ts="${ts}"]`).forEach(b => b.onclick = () => toggleChart(ts));
   scope.querySelectorAll(`.assignBtn[data-ts="${ts}"]`).forEach(b => b.onclick = () => assignShot(ts));
@@ -1399,10 +1416,24 @@ async function saveVerdict(scope, s, btn) {
     const j = await (await fetch("/api/shots/verdict", {method:"POST",
       headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)})).json();
     if (j.error) alert(j.error);
-    else delete draft(s.timestamp).grind;
+    else grindSaved(s.timestamp);
   } catch (e) { alert(String(e)); }
   await redraw();
   all.forEach(b => b.disabled = false);
+}
+
+// Only the grind, so it can be kept without answering or opening "More".
+async function saveGrind(scope, s, btn) {
+  btn.disabled = true;
+  try {
+    const j = await (await fetch("/api/shots/rate", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({timestamp: s.timestamp, ...grindFields(scope, s)})})).json();
+    if (j.error) alert(j.error);
+    else grindSaved(s.timestamp);
+  } catch (e) { alert(String(e)); }
+  await redraw();
+  btn.disabled = false;
 }
 
 async function rateShot(scope, s, btn) {
@@ -1419,7 +1450,7 @@ async function rateShot(scope, s, btn) {
     const j = await (await fetch("/api/shots/rate", {method:"POST",
       headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)})).json();
     if (j.error) alert(j.error);
-    else drafts.delete(ts);
+    else { grindSaved(ts); drafts.set(ts, {emptied: draft(ts).emptied}); }
   } catch (e) { alert(String(e)); }
   finally { btn.disabled = false; btn.textContent = label; redraw(); }
 }
@@ -1442,8 +1473,7 @@ async function assignShot(ts) {
   if (!id) { sheet("beanSheet", true); return; }
   await fetch("/api/shots/assign", {method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify({timestamp: ts, coffeeId: id})});
-  shotSig = null;
-  refresh();
+  redraw();
 }
 
 // The newest shot's card shows its curve unasked. It is redrawn with the card, so
