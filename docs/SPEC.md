@@ -51,7 +51,8 @@ its evidence, and an optional secondary. It runs on every shot as it is saved
   against the ml/s the profile commands.
 - **Stepped profiles are judged from the final ramp instead** (after the last bloom,
   more than one distinct flow/pressure phase, ending on flow). Coarser: pressure on
-  its limit and the pump under 0.6 x its command. Finer: pressure under half the
+  its limit and the pump under 0.6 x its command, with the recorded target flow
+  above half that command for the whole last second (so not still soaking). Finer: pressure under half the
   limit *and* half the yield already in the cup when the ramp began. Can't tell:
   water, targets or the ramp missing, or the ramp under 3 s. Otherwise leave it.
   The finer limits come from a handful of unrated shots.

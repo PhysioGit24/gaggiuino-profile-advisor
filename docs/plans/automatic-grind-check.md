@@ -32,9 +32,11 @@ that last target. Single-rate and pressure-ending profiles keep today's rules.
   an earlier sample: fills ease up from near zero.
 - `limit`: `targetPressure` at `end`. In a flow phase it is a cap, not a goal.
 - **Coarser:** pressure at `end` >= limit - 0.5 bar and mean pump flow over the
-  last second < 0.6 x commanded. Doesn't need a ramp start.
+  last second < 0.6 x commanded. Doesn't need a ramp start, but that second needs
+  a recorded `targetFlow`, all of it > commanded / 2 (not still in the soak).
 - **Finer:** pressure at `end` < limit / 2 and at least 50% of the yield was in the
-  cup at ramp start. Both are required.
+  cup at ramp start. Both are required. The share is of the typed yield or the
+  last weight reading, whichever is larger.
 - **Can't tell:** water or targets missing, no ramp start, or under 3 s of ramp
   (unless the coarser rule matched). No grind verdict, and the reason is given.
 - **Leave it:** anything else.

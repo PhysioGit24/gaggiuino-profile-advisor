@@ -280,9 +280,16 @@ def curve_check(trace: dict[str, Any], profile: dict[str, Any] | None,
                                   "compared with the profile.")
     out["pressureAtEnd"], out["limitBar"] = round(pressure, 2), round(limit, 2)
 
-    pump = _nums(v for x, v in zip(t[:end + 1], col("flow")) if x >= t[end] - 1.0)
+    final = [i for i in range(end + 1) if t[i] >= t[end] - 1.0]
+    flows = col("flow")
+    pump = _nums(flows[i] for i in final)
     out["pumpFlow"] = round(sum(pump) / len(pump), 2) if pump else None
-    pinned = pressure >= limit - CAP_MARGIN_BAR
+    # A choke only counts once the ramp has run the whole last second: a soak sits
+    # on its cap with a slow pump by design. Not compared with the recorded target
+    # itself, which can fall while pressure is pinned and would hide a real choke.
+    asked = _nums(target_flow[i] for i in final)
+    pinned = (pressure >= limit - CAP_MARGIN_BAR
+              and bool(asked) and min(asked) > commanded / 2)
     if pinned and pump and sum(pump) / len(pump) < commanded * CHOKED_PUMP_RATIO:
         return verdict("coarser", f"Pressure sat at the {limit:g} bar limit while the pump managed "
                                   f"{out['pumpFlow']:g} of {commanded:g} ml/s: it choked.")
@@ -304,7 +311,8 @@ def curve_check(trace: dict[str, Any], profile: dict[str, Any] | None,
         return verdict("unknown", f"The final ramp ran under {MIN_RAMP_SECONDS:g}s, too short "
                                   "to judge.")
 
-    share = (last(weight, ramp) or 0.0) / yield_g
+    # A typed yield can be below the scale's, which would put over 100% in the cup.
+    share = (last(weight, ramp) or 0.0) / max(yield_g, last(weight, len(t) - 1) or 0.0)
     out["cupShareAtRamp"] = round(share, 2)
     seen = (f"Pressure ended at {pressure:g} bar (limit {limit:g}) and {share:.0%} of the yield "
             "was in the cup when the final ramp began")
@@ -390,15 +398,15 @@ def _finer_streak(history: list[dict[str, Any]]) -> int:
     """How many recent shots in a row were already told to go finer.
 
     Every saved shot gets a verdict, so only shots with a rating, note or grind
-    setting count: otherwise advice nobody saw would trip "stop going finer".
+    setting count as "finer": otherwise advice nobody saw would trip "stop going
+    finer". Any other verdict ends the streak either way.
     """
     streak = 0
     for shot in history:
-        if not any(shot.get(k) for k in ("rating", "notes", "grindSetting")):
-            continue
         verdict = (shot.get("diagnosis") or {}).get("change")
         if verdict == "grind_finer":
-            streak += 1
+            if any(shot.get(k) for k in ("rating", "notes", "grindSetting")):
+                streak += 1
         elif verdict:
             break
     return streak

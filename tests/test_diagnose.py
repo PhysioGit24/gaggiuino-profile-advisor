@@ -385,6 +385,29 @@ def test_a_loose_curve_says_finer_and_a_pinned_one_coarser():
     assert _judge(_stepped(end_bar=9.0, pump=1.5, seconds=22))["change"] == "grind_coarser"
 
 
+def test_a_shot_stopped_in_or_just_past_the_soak_is_not_called_choked():
+    soak = _stepped(end_bar=4.0, seconds=18)
+    soak["trace"]["targetPressure"] = [4.0] * len(soak["trace"]["t"])
+    for shot in (soak, _stepped(end_bar=9.0, seconds=20.4)):
+        assert _judge(shot)["facts"]["curve"]["verdict"] == "unknown"
+        del shot["trace"]["flow"]
+        said = _judge(shot)["facts"]["curve"]
+        assert said["verdict"] == "unknown" and "choke" not in said["evidence"][0], said
+
+
+def test_a_typed_yield_below_the_scale_does_not_inflate_the_cup_share():
+    shot = _stepped(end_bar=3.0, at_ramp=15.0, yieldGrams=20.0)
+    curve = diagnose.summarize(shot, STEPPED)["curve"]
+    assert curve["verdict"] == "leave" and curve["cupShareAtRamp"] <= 0.5, curve
+
+
+def test_another_verdict_still_breaks_the_finer_streak_without_feedback():
+    acted = {"grindSetting": "12", "diagnosis": {"change": "grind_finer"}}
+    d = diagnose.diagnose(_gusher(), BLOOMING, target_yield_grams=45.0,
+                          history=[acted, {"diagnosis": {"change": "grind_coarser"}}, acted])
+    assert d["change"] == "grind_finer", d["headline"]
+
+
 def test_one_finer_signal_is_not_enough():
     assert _judge(_stepped(end_bar=3.0))["change"] is None
     assert _judge(_stepped(at_ramp=22.0))["change"] is None
