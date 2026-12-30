@@ -301,6 +301,115 @@ def test_taste_words_are_whole_words_and_not_denied_ones():
     assert read("thinner, some sourness") == {"thin", "sour"}
 
 
+# ── stepped profiles: the curve check ───────────────────────────────────────────
+
+STEPPED = {"phases": [{"type": "flow", "target": x} for x in (5.0, 1.0, 3.5)]}
+
+
+def _stepped(end_bar=7.0, at_ramp=5.0, pump=3.5, seconds=30, **extra):
+    """Fill to 8 s, soak to 20 s, then ramp. `at_ramp` grams are in the cup at 20 s."""
+    n = int(seconds * HZ)
+    t = [i / HZ for i in range(n)]
+    target_flow = [5.0 if x < 8 else 1.0 if x < 20 else 3.5 for x in t]
+    water, total = [], 0.0
+    for x, f in zip(t, target_flow):
+        total += (pump if x >= 20 else f) / HZ
+        water.append(round(total, 3))
+    weight = [max(0.0, at_ramp * (x - 6) / 14) if x < 20
+              else at_ramp + (36 - at_ramp) * (x - 20) / 10 for x in t]
+    pressure = [min(end_bar, 0.5 * x) for x in t]
+    trace = {"t": t, "pressure": pressure, "weight": weight, "water": water,
+             "flow": [pump if x >= 20 else f for x, f in zip(t, target_flow)],
+             "targetPressure": [9.0] * n, "targetFlow": target_flow}
+    return {"durationSeconds": seconds, "finalWeightGrams": max(weight), "trace": trace, **extra}
+
+
+def _judge(shot):
+    return diagnose.diagnose(shot, STEPPED, target_yield_grams=36.0)
+
+
+def _loose(**kw):
+    return _stepped(end_bar=3.0, at_ramp=22.0, **kw)
+
+
+def test_only_a_profile_with_different_rates_is_stepped():
+    assert diagnose.summarize(_on_target(), BLOOMING)["curve"] is None
+    assert diagnose.summarize(_stepped(), None)["curve"] is None
+    assert diagnose.summarize(_stepped(), STEPPED)["curve"]["verdict"] == "leave"
+
+
+def test_a_tracked_stepped_shot_is_not_called_choked():
+    d = _judge(_stepped())
+    assert d["facts"]["avgFlowGs"] < 3.5 * diagnose.FLOW_UNDERSHOOT   # the old trap
+    assert d["change"] is None and d["headline"].startswith("Leave the grind"), d
+    assert d["confidence"] == "low"
+    said = " ".join(d["evidence"])
+    assert "choked" not in said and "commands" not in said
+
+
+def test_a_loose_curve_says_finer_and_a_pinned_one_coarser():
+    assert _judge(_loose())["change"] == "grind_finer"
+    d = _judge(_stepped(end_bar=9.0, pump=1.5))
+    assert d["change"] == "grind_coarser", d["headline"]
+    # Choked needs no ramp: it can end before the ramp is 3 s old.
+    assert _judge(_stepped(end_bar=9.0, pump=1.5, seconds=22))["change"] == "grind_coarser"
+
+
+def test_one_finer_signal_is_not_enough():
+    assert _judge(_stepped(end_bar=3.0))["change"] is None
+    assert _judge(_stepped(at_ramp=22.0))["change"] is None
+
+
+def test_an_unreadable_curve_says_so_and_claims_nothing():
+    shot = _loose()
+    del shot["trace"]["water"]
+    d = _judge(shot)
+    assert d["change"] is None and d["headline"].startswith("Can't judge"), d
+    assert "compared" in " ".join(d["evidence"])
+    assert _judge(_loose(seconds=22))["facts"]["curve"]["verdict"] == "unknown"
+    for note in ("sour", "bitter", "thin", "flat"):
+        said = _judge({**shot, "notes": note})
+        text = said["headline"] + " ".join(said["evidence"])
+        assert "Timing is good" not in text and "sensible flow" not in text, text
+    assert _judge({**shot, "notes": "sour"})["change"] == "recipe_hotter"
+    # Far short of the yield after 25 s is slow whatever the curve says.
+    assert _judge({**shot, "yieldGrams": 20.0})["change"] == "grind_coarser"
+
+
+def test_water_left_from_the_previous_shot_is_ignored():
+    shot = _loose()
+    shot["trace"]["water"][:10] = [500.0] * 10
+    assert _judge(shot)["facts"]["curve"] == _judge(_loose())["facts"]["curve"]
+
+
+def test_gaps_in_the_trace_do_not_raise():
+    shot = _loose()
+    for key in ("targetPressure", "targetFlow", "weight"):
+        shot["trace"][key][::3] = [None] * len(shot["trace"][key][::3])
+        shot["trace"][key][195:201] = [None] * 6
+    assert _judge(shot)["change"] == "grind_finer"
+
+
+def test_channeling_on_a_loose_curve_is_still_distribution():
+    shot = _loose()
+    for i in range(240, 250):
+        shot["trace"]["pressure"][i] -= 2.0
+    w = shot["trace"]["weight"]
+    for i in range(240, len(w)):
+        w[i] += 0.5 * min(i - 239, 10)
+    assert _judge(shot)["change"] == "distribution"
+
+
+def test_calibration_keeps_stepped_shots_out_of_the_flow_ratios():
+    from advisor import calibrate
+
+    facts = {"extractionSeconds": 24.0, "avgFlowGs": 2.0, "commandedFlowMlS": 3.5}
+    for curve, counted in ((None, 8), ({"verdict": "leave"}, 0)):
+        out = calibrate._diagnose_thresholds([{"rating": 5, "facts": {**facts, "curve": curve}}] * 8)
+        assert out["FLOW_FAST"]["shots"] == out["FLOW_UNDERSHOOT"]["shots"] == counted
+        assert out["FALLBACK_SLOW_SECONDS"]["shots"] == 8
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

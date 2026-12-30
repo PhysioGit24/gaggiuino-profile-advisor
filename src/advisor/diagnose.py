@@ -54,6 +54,14 @@ CHANNEL_PRESSURE_SAG = 0.8    # bar below the running median
 # has a peak — past it, finer grinds channel and extract *less*. Stop advising
 # "finer" once it has clearly been tried this many times without working.
 MAX_CONSECUTIVE_FINER = 2
+# The curve check for stepped profiles (see `curve_check`). The two FINER limits
+# come from a handful of unrated shots, so treat them as provisional.
+FINER_PRESSURE_SHARE = 0.5    # x the pressure cap: below this the puck barely resisted
+FINER_CUP_SHARE = 0.5         # x yield already in the cup when the final ramp began
+CAP_MARGIN_BAR = 0.5          # this close to the cap counts as pinned on it
+CHOKED_PUMP_RATIO = 0.6       # x commanded pump flow
+MIN_RAMP_SECONDS = 3.0
+WATER_STEP_ML = 0.05          # a smaller rise is jitter, not the pump
 
 # The four numbers above are the ones with the least evidence behind them, and
 # `calibrate` can narrow them using shots you have actually rated. Everything
@@ -186,9 +194,15 @@ def _commanded_flow(profile: dict[str, Any] | None) -> float | None:
     flow; pressure-controlled means there isn't one, and the verdict falls back
     to timing, which is honest.
     """
-    if not profile:
+    body = _body(profile)
+    if not body or body[-1][0] != "flow":
         return None
-    phases = profile.get("phases") or []
+    return body[-1][1] or None
+
+
+def _body(profile: dict[str, Any] | None) -> list[tuple[str, float]]:
+    """(type, target) of each flow/pressure phase after the last bloom."""
+    phases = (profile or {}).get("phases") or []
 
     def target(p) -> float:
         try:
@@ -201,10 +215,90 @@ def _commanded_flow(profile: dict[str, Any] | None) -> float | None:
         (i for i, p in enumerate(phases) if p.get("type") == "flow" and target(p) <= 0.3),
         default=-1,
     )
-    body = [p for p in phases[last_bloom + 1:] if p.get("type") in ("flow", "pressure")]
-    if not body or body[-1].get("type") != "flow":
+    return [(p["type"], target(p)) for p in phases[last_bloom + 1:]
+            if p.get("type") in ("flow", "pressure")]
+
+
+def curve_check(trace: dict[str, Any], profile: dict[str, Any] | None,
+                yield_g: float | None) -> dict[str, Any] | None:
+    """Judge the grind from the final ramp of a stepped profile, else None.
+
+    A stepped profile changes rate on purpose (fill, soak, ramp), so average
+    flow compared with the last target calls every soak a choke. Instead: how
+    hard did the puck push back at the end, and how much was already in the cup
+    when the ramp began? `trace` should already be pour-cleaned.
+    """
+    body = _body(profile)
+    commanded = _commanded_flow(profile)
+    if not commanded or len(set(body)) < 2:
         return None
-    return target(body[-1]) or None
+
+    out: dict[str, Any] = {"verdict": "unknown", "evidence": [], "pressureAtEnd": None,
+                           "limitBar": None, "cupShareAtRamp": None, "pumpFlow": None}
+
+    def verdict(name: str, why: str) -> dict[str, Any]:
+        out["verdict"], out["evidence"] = name, [why]
+        return out
+
+    t = trace.get("t") or []
+
+    def col(key: str) -> list[float | None]:
+        values = trace.get(key) or []
+        return [values[i] if i < len(values) and isinstance(values[i], (int, float)) else None
+                for i in range(len(t))]
+
+    def last(values: list[float | None], upto: int) -> float | None:
+        return next((v for v in reversed(values[:upto + 1]) if v is not None), None)
+
+    # Where the pump stopped. Not the column's maximum: it can open with the
+    # previous shot's total. Rises are summed so a slow pump still counts.
+    end = ref = None
+    for i, w in enumerate(col("water")):
+        if w is None:
+            continue
+        if ref is None or w < ref:
+            ref = w
+        elif w - ref > WATER_STEP_ML:
+            end, ref = i, w
+    if end is None:
+        return verdict("unknown", "No pumped-water reading, so the curve couldn't be compared "
+                                  "with the profile.")
+    pressure = last(col("pressure"), end)
+    limit = last(col("targetPressure"), end)
+    target_flow = col("targetFlow")
+    if pressure is None or not limit or all(v is None for v in target_flow):
+        return verdict("unknown", "No pressure or targets recorded, so the curve couldn't be "
+                                  "compared with the profile.")
+    out["pressureAtEnd"], out["limitBar"] = round(pressure, 2), round(limit, 2)
+
+    pump = _nums(v for x, v in zip(t[:end + 1], col("flow")) if x >= t[end] - 1.0)
+    out["pumpFlow"] = round(sum(pump) / len(pump), 2) if pump else None
+    pinned = pressure >= limit - CAP_MARGIN_BAR
+    if pinned and pump and sum(pump) / len(pump) < commanded * CHOKED_PUMP_RATIO:
+        return verdict("coarser", f"Pressure sat at the {limit:g} bar limit while the pump managed "
+                                  f"{out['pumpFlow']:g} of {commanded:g} ml/s: it choked.")
+    if pinned and not pump:
+        return verdict("unknown", "Pressure hit the limit but no pump flow was recorded, so a "
+                                  "choke can't be ruled out.")
+
+    weight = col("weight")
+    drop = next((i for i, w in enumerate(weight) if w is not None and w >= FIRST_DROP_GRAMS), None)
+    ramp = None if drop is None else next(
+        (i for i in range(end - 1, drop - 1, -1)
+         if target_flow[i] is not None and target_flow[i] <= commanded / 2), None)
+    if ramp is None or not yield_g:
+        return verdict("unknown", "The final ramp couldn't be found in this shot.")
+    if t[end] - t[ramp] < MIN_RAMP_SECONDS:
+        return verdict("unknown", f"The final ramp ran under {MIN_RAMP_SECONDS:g}s, too short "
+                                  "to judge.")
+
+    share = (last(weight, ramp) or 0.0) / yield_g
+    out["cupShareAtRamp"] = round(share, 2)
+    seen = (f"Pressure ended at {pressure:g} bar (limit {limit:g}) and {share:.0%} of the yield "
+            "was in the cup when the final ramp began")
+    if pressure < limit * FINER_PRESSURE_SHARE and share >= FINER_CUP_SHARE:
+        return verdict("finer", seen + ": the puck barely resisted.")
+    return verdict("leave", seen + ".")
 
 
 def summarize(shot: dict[str, Any], profile: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -248,6 +342,7 @@ def summarize(shot: dict[str, Any], profile: dict[str, Any] | None = None) -> di
         "weightReported": bool(yield_g and yield_g > FIRST_DROP_GRAMS),
         "channeling": _detect_channeling(flow, pressure),
         "commandedFlowMlS": _commanded_flow(profile),
+        "curve": curve_check(trace, profile, yield_g),
         "programmedPeakBar": programmed["peakPressureBar"] if programmed else None,
         "programmedSeconds": programmed["totalSeconds"] if programmed else None,
         "authoredYieldGrams": programmed["authoredYieldGrams"] if programmed else None,
@@ -315,8 +410,13 @@ def diagnose(
     target = target_yield_grams or facts["authoredYieldGrams"]
     days = _days_off_roast(coffee)
     th = thresholds(data_dir)
+    curve = facts["curve"]
+    unknown = bool(curve) and curve["verdict"] == "unknown"
+    blocking = shots_mod.blocking_anomalies(shot)
 
     def result(change, headline, evidence, secondary=None, confidence="medium"):
+        if curve and facts["weightReported"] and not blocking:
+            evidence = evidence + curve["evidence"]
         out = {
             "change": change,
             "headline": headline,
@@ -335,7 +435,6 @@ def diagnose(
             out["suggested"] = suggested
         return out
 
-    blocking = shots_mod.blocking_anomalies(shot)
     if blocking:
         return result(
             None,
@@ -426,13 +525,14 @@ def diagnose(
             ev.append(f"Pressure only reached {facts['peakPressureBar']:g} bar against the "
                       f"profile's {facts['programmedPeakBar']:g} — the puck barely resisted.")
         if "sour" in taste:
-            ev.append("Sour on a fast shot is under-extraction, which agrees with the timing.")
+            ev.append("Sour is under-extraction, which agrees with the curve." if curve else
+                      "Sour on a fast shot is under-extraction, which agrees with the timing.")
         return result("grind_finer", "Grind one step finer.", ev,
                       secondary=None, confidence="high" if "sour" in taste else "medium")
 
     if slow:
         ev = [_timing_line(facts, target)]
-        if facts["commandedFlowMlS"] and facts["avgFlowGs"] and \
+        if not curve and facts["commandedFlowMlS"] and facts["avgFlowGs"] and \
                 facts["avgFlowGs"] < facts["commandedFlowMlS"] * th["FLOW_UNDERSHOOT"]:
             ev.append(f"Flow averaged {facts['avgFlowGs']:g} g/s against the "
                       f"{facts['commandedFlowMlS']:g} ml/s the profile asks for — it choked.")
@@ -463,12 +563,17 @@ def diagnose(
 
     # Flat/dull with nothing else wrong is not extraction at all. Saying so is
     # more useful than sending you round the grinder again.
+    # An unknown curve means nothing below may claim the flow was right.
+    lead = "Can't judge the grind" if unknown else "Timing is good"
+    at_flow = "" if unknown else " at a sensible flow rate"
+
     if "flat" in taste and not (taste & {"sour", "bitter", "thin"}):
         return result(
             None,
+            "Can't judge the grind, but a flat cup usually points away from it." if unknown else
             "Timing and extraction look right, so a flat cup points away from the shot.",
             [_timing_line(facts, target),
-             "Dull and flat at a sensible flow rate is usually water — high alkalinity "
+             f"Dull and flat{at_flow} is usually water — high alkalinity "
              "buffers the acids and takes the top off the cup — or a baked roast. "
              "Neither is reachable from the grinder."],
             secondary="Worth trying bottled low-alkalinity water for one shot as a test.",
@@ -478,30 +583,34 @@ def diagnose(
     if "sour" in taste:
         return result(
             "recipe_hotter",
-            "Timing is good — raise the temperature 1°C instead.",
+            f"{lead} — raise the temperature 1°C instead.",
             [_timing_line(facts, target),
+             "Still sour, so try extraction temperature." if unknown else
              "Still sour at a sensible flow rate, so it's extraction temperature, not grind."],
             secondary="If it's still sour next time, widen the ratio a little.",
         )
     if "bitter" in taste:
         return result(
             "recipe_cooler",
-            "Timing is good — drop the temperature 1°C instead.",
+            f"{lead} — drop the temperature 1°C instead.",
             [_timing_line(facts, target),
+             "Bitter, so try extraction temperature." if unknown else
              "Bitter at a sensible flow rate points at temperature, not grind."],
             secondary="A shorter ratio would also pull it back.",
         )
     if "thin" in taste:
         return result(
             "recipe_shorter",
-            "Timing is good — try a shorter ratio for more body.",
+            f"{lead} — try a shorter ratio for more body.",
             [_timing_line(facts, target), "Thin without being sour usually means too much water."],
         )
 
     if not taste:
         return result(
             None,
-            "Flow looks right. Add a tasting note and I can say more.",
+            ("Can't judge the grind" if unknown else
+             "Leave the grind where it is" if curve else "Flow looks right")
+            + ". Add a tasting note and I can say more.",
             [_timing_line(facts, target),
              "The trace can only show how it flowed — sour versus bitter is the part "
              "that decides which way to move, and it has to come from you."],
@@ -528,6 +637,8 @@ def _clock(facts: dict[str, Any]) -> float:
 
 def _is_fast(facts: dict[str, Any], target: float | None, th: dict | None = None) -> bool:
     th = th or thresholds()
+    if facts.get("curve"):
+        return facts["curve"]["verdict"] == "finer"
     commanded, actual = facts["commandedFlowMlS"], facts["avgFlowGs"]
     if commanded and actual:
         return actual > commanded * th["FLOW_FAST"]
@@ -539,7 +650,10 @@ def _is_fast(facts: dict[str, Any], target: float | None, th: dict | None = None
 def _is_slow(facts: dict[str, Any], target: float | None, th: dict | None = None) -> bool:
     th = th or thresholds()
     commanded, actual = facts["commandedFlowMlS"], facts["avgFlowGs"]
-    if commanded and actual and actual < commanded * th["FLOW_UNDERSHOOT"]:
+    curve = facts.get("curve")
+    if curve and curve["verdict"] == "coarser":
+        return True
+    if not curve and commanded and actual and actual < commanded * th["FLOW_UNDERSHOOT"]:
         return True
     # Never reached the target at all, however long it ran.
     if target and facts["yieldGrams"] < target * 0.7 and facts["durationSeconds"] > 25:
@@ -560,7 +674,8 @@ def _timing_line(facts: dict[str, Any], target: float | None) -> str:
     line = ", ".join(bits) + "."
     if target:
         line += f" Target was {target:g}g."
-    if facts.get("commandedFlowMlS"):
+    # A stepped profile's average includes its soak, so don't set it beside the ramp's rate.
+    if facts.get("commandedFlowMlS") and not facts.get("curve"):
         line += f" The profile commands {facts['commandedFlowMlS']:g} ml/s."
     return line
 

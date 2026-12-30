@@ -21,9 +21,9 @@ No new dependency, page, setting or machine write.
 
 ## The rule
 
-Applies to a *stepped* profile: the phases after the last bloom hold more than one
-flow/pressure phase and the last one is flow. `commanded` is that last target.
-Single-rate and pressure-ending profiles keep today's rules.
+Applies to a *stepped* profile: the flow/pressure phases after the last bloom hold
+more than one distinct (type, target) and the last one is flow. `commanded` is
+that last target. Single-rate and pressure-ending profiles keep today's rules.
 
 - `end`: last sample where `water` rose by more than 0.05 ml. Never use the
   column's maximum: it can open with the previous shot's total.
@@ -51,19 +51,19 @@ profile isn't stepped, otherwise `{"verdict": "finer"|"coarser"|"leave"|"unknown
 "evidence": [str], "pressureAtEnd", "limitBar", "cupShareAtRamp", "pumpFlow"}`.
 `summarize()` returns it as `facts["curve"]`.
 
-- [ ] Failing tests with a synthetic three-phase trace (fill 5, soak 1, ramp 3.5):
+- [x] Failing tests with a synthetic three-phase trace (fill 5, soak 1, ramp 3.5):
   tracked shot gives `change is None`; loose shot gives `grind_finer`; pinned at
   the cap with pump at 1.5 ml/s gives `grind_coarser`; only one finer signal gives
   `None`; no `water` gives `None` and says it couldn't compare; opening `water`
   left over from the previous shot doesn't change the result; `None` gaps in the
   targets don't raise; channeling on a loose curve still gives `distribution`.
-- [ ] `_is_fast` / `_is_slow` use `facts["curve"]` when present, instead of average
+- [x] `_is_fast` / `_is_slow` use `facts["curve"]` when present, instead of average
   flow. Keep the "under 70% of target yield after 25 s" slow rule.
-- [ ] Add the curve evidence to the result. With no taste note, say "Leave the
+- [x] Add the curve evidence to the result. With no taste note, say "Leave the
   grind where it is" for `leave` and "Can't judge the grind" for `unknown`.
-- [ ] `calibrate._diagnose_thresholds` skips stepped shots for the two flow ratios,
+- [x] `calibrate._diagnose_thresholds` skips stepped shots for the two flow ratios,
   since their average includes the soak. Test it.
-- [ ] `tests/run_all.py` passes. Commit.
+- [x] `tests/run_all.py` passes. Commit.
 
 ### 2. Run it on every saved shot (`diagnose.py`, `capture.py`, `card.py`, `web.py`, `cli.py`)
 
