@@ -73,7 +73,7 @@ shot, so a normal 27 s shot is called fast.
 ### 2. Recommend only what there is evidence for
 Files: `shots.py`, `engine.py`, `tests/test_engine.py`, `tests/test_offline.py`, `tests/test_integration.py`
 
-- [ ] Pure function `shots.best_known(records, plausible) -> dict | None`, returned by
+- [x] Pure function `shots.best_known(records, plausible) -> dict | None`, returned by
   `engine._usable_shot`. `plausible` is the engine's existing 12-90 s check. Pass the
   shots from every id in `_shot_lookup_ids`.
 
@@ -87,7 +87,7 @@ Eligible: has a profile name, no blocking anomaly, plausible duration, not rated
    current best.
 4. Anything else ("same", 3 stars, no answer) changes nothing.
 
-- [ ] With no best shot the rules choose, as for a new bean. The explanation says which case:
+- [x] With no best shot the rules choose, as for a new bean. The explanation says which case:
   - best found: why it counts ("you rated it 5/5" / "you said it beat the shot before";
     for rule 1, that the next shot was worse).
   - shots but no best: "You've pulled this coffee N times but haven't said which was
@@ -95,11 +95,11 @@ Eligible: has a profile name, no blocking anomaly, plausible duration, not rated
   - the rules pick a profile whose latest shot on this bean was rated 1-2 or "worse":
     say so, and that the grind may be the cause. Don't change the pick. Compare with
     `machine.structural_key`, as `preview._shot_history` does.
-- [ ] Give the shot a rating of 4 in `test_logged_shot_is_reused_but_a_broken_one_is_not`,
+- [x] Give the shot a rating of 4 in `test_logged_shot_is_reused_but_a_broken_one_is_not`,
   `test_engine_will_not_learn_from_a_flagged_shot` and
   `test_pushing_from_the_web_page_end_to_end`, keeping the rest of what they check. The
   second now expects the earlier good shot after a later flagged one, not nothing.
-- [ ] Tests: one per rule, "5 stars then 1 star returns the 5-star shot", "better than a
+- [x] Tests: one per rule, "5 stars then 1 star returns the 5-star shot", "better than a
   shot that wasn't the best changes nothing", and the three explanations.
 
 ### 3. Record the settings each shot ran on

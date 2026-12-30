@@ -1,7 +1,7 @@
 """Shot records + active-coffee state — plain JSON on disk.
 
 Captured shots live in data/shots/<coffeeId>.json in the exact shape the engine's
-Stage-0 history fast path already reads (`engine._load_latest_shot`): a top-level
+Stage-0 history fast path already reads (`engine._bean_shots`): a top-level
 {coffeeId, shots:[...]} where each shot carries timestamp/profileName/profileSource.
 We add the actual brew trace and a few summary numbers on top. Shots recorded with
 no active coffee land under the "_unassigned" id and can be reassigned later.
@@ -180,6 +180,39 @@ def blocking_anomalies(shot: dict[str, Any]) -> list[str]:
     that can drift apart.
     """
     return [a for a in (shot.get("anomalies") or []) if a not in _INFORMATIONAL_ANOMALIES]
+
+
+def best_known(records: list[dict[str, Any]], plausible) -> dict[str, Any] | None:
+    """The shot of one bean there is evidence for, or None.
+
+    Being the latest is not evidence: only a rating or a verdict makes a shot
+    best. `plausible(shot)` is the engine's duration check. Returns a copy with
+    `whyBest`: "rated", "better" or "worse" (the shot after it was worse).
+    """
+    def stars(shot):
+        rating = shot.get("rating")
+        return rating if isinstance(rating, (int, float)) else None
+
+    def eligible(shot):
+        return bool(shot.get("profileName") and not blocking_anomalies(shot)
+                    and plausible(shot) and (stars(shot) is None or stars(shot) > 2))
+
+    by_time = {s["timestamp"]: s for s in records if s.get("timestamp")}
+    best, why = None, ""
+    for shot in sorted(records, key=lambda s: s.get("timestamp") or ""):
+        verdict = shot.get("verdict")
+        if verdict == "worse" and best is None:
+            other = by_time.get(shot.get("comparedTo"))
+            if other and eligible(other):
+                best, why = other, "worse"
+        if not eligible(shot):
+            continue
+        if (stars(shot) or 0) >= 4 and (best is None or stars(shot) >= (stars(best) or 0)):
+            best, why = shot, "rated"
+        elif verdict == "better" and (
+                best is None or shot.get("comparedTo") == best.get("timestamp")):
+            best, why = shot, "better"
+    return {**best, "whyBest": why} if best else None
 
 
 def shot_summary(shot: dict[str, Any]) -> dict[str, Any]:

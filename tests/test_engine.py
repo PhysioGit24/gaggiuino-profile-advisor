@@ -18,7 +18,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "src"))
 
 from datetime import timedelta  # noqa: E402
 
-from advisor import clock, engine, matching, shots  # noqa: E402
+from advisor import clock, engine, machine, matching, shots  # noqa: E402
 from advisor import shape as shape_mod  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -253,7 +253,7 @@ def test_logged_shot_is_reused_but_a_broken_one_is_not():
 
     shots.save_shot(d, coffee["id"], {"timestamp": "2026-09-01T10:00:00", "profileName": "Zer0",
                                       "profileSource": "community", "durationSeconds": 31.0,
-                                      "finalWeightGrams": 44.0, "peakPressureBar": 6.1})
+                                      "rating": 4, "finalWeightGrams": 44.0, "peakPressureBar": 6.1})
     rec = engine.recommend(coffee, profiles, d)
     assert rec["recommendedProfile"]["name"] == "Zer0"
     assert "already pulled this coffee" in rec["rationale"]
@@ -431,6 +431,111 @@ def test_a_name_in_both_libraries_does_not_flip_with_directory_order():
     dupes = {n for n, _ in forward if [x for x, _ in forward].count(n) > 1}
     for name in dupes:
         assert next(s for n, s in forward if n == name) == "stock"
+
+
+# ── Stage 0: only a shot there is evidence for ──────────────────────────────────
+
+
+def _s(n, **kw):
+    return {"timestamp": f"2026-09-{n:02d}T10:00:00", "profileName": f"P{n}",
+            "durationSeconds": 30.0, **kw}
+
+
+def _best(*records):
+    before = json.dumps(records)
+    got = shots.best_known(list(records), engine._plausible)
+    assert json.dumps(records) == before, "inputs were changed"
+    return got and (got["profileName"], got["whyBest"])
+
+
+def _vs(n, verdict, other, **kw):
+    return _s(n, verdict=verdict, comparedTo=_s(other)["timestamp"], **kw)
+
+
+def test_no_evidence_means_no_best_shot():
+    assert _best() is None
+    assert _best(_s(1), _s(2, rating=3), _vs(3, "same", 2), _s(4, rating="5")) is None
+
+
+def test_a_worse_shot_points_back_at_the_one_it_was_compared_to():
+    assert _best(_s(1), _vs(2, "worse", 1, rating=1)) == ("P1", "worse")
+    assert _best(_s(1, rating=2), _vs(2, "worse", 1)) is None
+    assert _best(_s(1, durationSeconds=6.0), _vs(2, "worse", 1)) is None
+    assert _best(_s(1, rating=4), _s(2), _vs(3, "worse", 2)) == ("P1", "rated")
+
+
+def test_a_high_rating_becomes_best_unless_the_best_is_rated_higher():
+    assert _best(_s(2, rating=4), _s(1, rating=4)) == ("P2", "rated")
+    assert _best(_s(1, rating=5), _s(2, rating=4)) == ("P1", "rated")
+    assert _best(_s(1, rating=5), _s(2, rating=1)) == ("P1", "rated")
+    assert _best(_s(1, rating=5, anomalies=["truncated"])) is None
+    assert _best(_s(1, rating=5, profileName="")) is None
+
+
+def test_better_counts_from_nothing_or_against_the_best():
+    assert _best(_s(1), _vs(2, "better", 1)) == ("P2", "better")
+    assert _best(_s(1, rating=4), _vs(2, "better", 1)) == ("P2", "better")
+
+
+def test_better_than_a_shot_that_was_not_the_best_changes_nothing():
+    assert _best(_s(1, rating=4), _s(2), _vs(3, "better", 2)) == ("P1", "rated")
+
+
+def test_shots_under_two_ids_are_merged_and_counted_once():
+    d = pathlib.Path(tempfile.mkdtemp())
+    coffee = _coffee(name="Two Files", roastLevel="light")
+    first, second = engine._shot_lookup_ids(coffee)
+    shots.save_shot(d, second, _s(1))
+    shots.save_shot(d, first, _s(2))
+    shots.save_shot(d, second, _s(2))
+    assert "pulled this coffee 2 times" in engine.recommend(coffee, _library(), d)["rationale"]
+    shots.save_shot(d, first, _vs(3, "worse", 1))
+    assert engine._usable_shot(d, coffee)["profileName"] == "P1"
+
+
+def test_the_explanation_says_why_the_shot_counts():
+    d = pathlib.Path(tempfile.mkdtemp())
+    for cid, records, why in (
+        ("rated", [_s(1, rating=5)], "you rated it 5/5"),
+        ("better", [_s(1), _vs(2, "better", 1)], "you said it beat the shot before"),
+        ("worse", [_s(1), _vs(2, "worse", 1)], "you said the next shot was worse"),
+    ):
+        for record in records:
+            shots.save_shot(d, cid, record)
+        rec = engine.recommend(_coffee(id=cid, name="", roastLevel="light"), _library(), d)
+        assert why in rec["rationale"], rec["rationale"]
+
+
+def test_shots_nobody_judged_leave_it_to_the_rules():
+    d = pathlib.Path(tempfile.mkdtemp())
+    coffee = _coffee(roastLevel="light")
+    shots.save_shot(d, coffee["id"], _s(1))
+    shots.save_shot(d, coffee["id"], _s(2))
+    rec = engine.recommend(coffee, _library(), d)
+    plain = engine.recommend(coffee, _library(), None)
+    assert rec["recommendedProfile"] == plain["recommendedProfile"]
+    assert rec["rationale"].startswith(
+        "You've pulled this coffee 2 times but haven't said which was good, "
+        "so this comes from the rules.")
+
+
+def test_a_rule_pick_you_disliked_is_named_but_not_changed():
+    profiles = _library()
+    coffee = _coffee(roastLevel="light")
+    plain = engine.recommend(coffee, profiles, None)["recommendedProfile"]
+    picked = next(p for p in profiles
+                  if (p["name"], p["source"]) == (plain["name"], plain["source"]))
+    for extra in ({"rating": 2}, {"verdict": "worse"}, {}):
+        d = pathlib.Path(tempfile.mkdtemp())
+        folder = d / "profiles" / "community"
+        folder.mkdir(parents=True)
+        # Pushed under another name: matched by its phases.
+        (folder / machine.safe_filename("My bean")).write_text(
+            json.dumps({**picked, "name": "My bean", "source": "community"}))
+        shots.save_shot(d, coffee["id"], _s(1, profileName="My bean", **extra))
+        rec = engine.recommend(coffee, profiles, d)
+        assert rec["recommendedProfile"] == plain
+        assert ("grind may be the cause" in rec["rationale"]) == bool(extra), rec["rationale"]
 
 
 def _run():

@@ -615,7 +615,7 @@ def test_pushing_from_the_web_page_end_to_end():
         # itself be pushed again although the shot calls its source "machine".
         shots.save_shot(data_dir, saved, {"timestamp": "2026-12-01T09:00:00+02:00",
                                           "profileName": "Guji · Tsuk", "profileSource": "machine",
-                                          "durationSeconds": 30})
+                                          "durationSeconds": 30, "rating": 4})
         _, again = post("/api/recommend", **bean)
         rec = again["recommendation"]
         assert rec["suggestedTemperatureC"] == 90

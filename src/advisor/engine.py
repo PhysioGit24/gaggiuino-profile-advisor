@@ -3,7 +3,8 @@
 Deterministic, no learning (see CLAUDE.md: the Bayesian loop is a separate
 project that consumes this one's output). Four stages:
 
-  0. If this bean has a logged shot that looks sane, reuse the profile it was
+  0. If you've said which logged shot of this bean was good (a rating or a
+     better/worse verdict, see `shots.best_known`), reuse the profile it was
      pulled on — your own result beats any rule.
   1. Roast level sets a base temperature and brew ratio.
   2. Freshness, process, altitude and the roaster's own suggestion adjust them.
@@ -32,6 +33,7 @@ from typing import Any
 from advisor import calibrate, clock, generate, matching, prefs
 from advisor import shape as shape_mod
 from advisor import shots as shots_mod
+from advisor.coffee_input import is_plain_id
 
 # ── Stage 1: roast level → base temperature and ratio ───────────────────────────
 
@@ -179,48 +181,54 @@ def _shot_lookup_ids(coffee: dict[str, Any]) -> list[str]:
     return ids
 
 
-def _load_latest_shot(data_dir: pathlib.Path, coffee_id: str) -> dict[str, Any] | None:
-    """Return the most recent logged shot for this coffee, or None."""
-    path = data_dir / "shots" / f"{coffee_id}.json"
-    if not path.exists():
-        return None
-    try:
-        data = json.loads(path.read_text())
-    except Exception:
-        return None
-    shots = data.get("shots") or []
-    if not shots:
-        return None
-    return max(shots, key=lambda s: s.get("timestamp", ""))
+def _bean_shots(data_dir: pathlib.Path | None, coffee: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every logged shot of this bean, each once though files can overlap."""
+    if data_dir is None:
+        return []
+    merged: dict[Any, dict[str, Any]] = {}
+    for cid in _shot_lookup_ids(coffee):
+        if not is_plain_id(cid):
+            continue
+        for shot in shots_mod.list_shots(data_dir, cid):
+            # Merged, not replaced: a rating lands on only one of two copies.
+            merged.setdefault(shot.get("timestamp") or id(shot), {}).update(shot)
+    return list(merged.values())
+
+
+def _plausible(shot: dict[str, Any]) -> bool:
+    """A shot that gushed or stalled is a mishap, not something to repeat."""
+    duration = shot.get("durationSeconds")
+    low, high = _PLAUSIBLE_SHOT_SECONDS
+    return not isinstance(duration, (int, float)) or low <= duration <= high
 
 
 def _usable_shot(data_dir: pathlib.Path | None, coffee: dict[str, Any]) -> dict[str, Any] | None:
-    """The latest logged shot for this bean, if it's worth repeating.
+    """The best known shot for this bean — see `shots.best_known`."""
+    return shots_mod.best_known(_bean_shots(data_dir, coffee), _plausible)
 
-    A shot that gushed in 9 seconds or stalled for two minutes is a record of
-    something going wrong, not a recommendation — the scorer does better. Same
-    for anything the capture layer flagged: a truncated shot, or one that spent
-    time over the pressure ceiling, is a record of a mishap, and repeating its
-    profile would be learning the wrong lesson from it. A shot that merely ended
-    with the brew switch still up is not one — see shots.blocking_anomalies. Same for a shot you rated 1 or 2 — the point of the
-    fast path is to repeat what worked, not merely what happened last.
-    """
-    if data_dir is None:
-        return None
-    for cid in _shot_lookup_ids(coffee):
-        shot = _load_latest_shot(data_dir, cid)
-        if not shot or not shot.get("profileName"):
-            continue
+
+def _disliked_note(data_dir: pathlib.Path, history: list[dict[str, Any]],
+                   profile: dict[str, Any]) -> str | None:
+    """A warning if the last shot that ran like `profile` went badly."""
+    from advisor import machine
+
+    key = machine.structural_key(profile)
+    for shot in sorted(history, key=lambda s: s.get("timestamp") or "", reverse=True):
         if shots_mod.blocking_anomalies(shot):
+            continue
+        ran = machine.resolve_profile(data_dir, shot.get("profileSource") or "",
+                                      shot.get("profileName") or "")
+        if not ran or machine.structural_key(ran) != key:
             continue
         rating = shot.get("rating")
         if isinstance(rating, (int, float)) and rating <= 2:
-            continue  # you didn't like it; don't hand it back as the answer
-        duration = shot.get("durationSeconds")
-        low, high = _PLAUSIBLE_SHOT_SECONDS
-        if isinstance(duration, (int, float)) and not (low <= duration <= high):
-            continue
-        return shot
+            how = f"you rated it {rating:g}/5"
+        elif shot.get("verdict") == "worse":
+            how = "you said it was worse than the one before"
+        else:
+            return None
+        return (f"Your last shot on this profile didn't go well ({how}). It's still the "
+                "closest fit, so the grind may be the cause.")
     return None
 
 
@@ -246,10 +254,15 @@ def _history_note(shot: dict[str, Any]) -> str:
     if shot.get("peakPressureBar"):
         detail.append(f"peaking at {shot['peakPressureBar']:.1f} bar")
     tail = f" ({', '.join(detail)})" if detail else ""
+    why = {
+        "rated": f"you rated it {shot.get('rating')}/5",
+        "better": "you said it beat the shot before",
+        "worse": "you said the next shot was worse",
+    }[shot["whyBest"]]
     return (
         f"You've already pulled this coffee on '{shot['profileName']}' — {when}{tail}. "
-        "Sticking with what you actually ran beats a rule-based guess, so that's the "
-        "recommendation; the parameters below are still the engine's."
+        f"It's the one to repeat because {why}, and that beats a rule-based guess, so it's "
+        "the recommendation; the parameters below are still the engine's."
     )
 
 
@@ -676,7 +689,7 @@ def recommend(
     runner_up = next((r for r in ranked if r["name"] == close_call), None)
     margin = (winner["score"] - runner_up["score"]) if (winner and runner_up) else 100.0
 
-    # Stage 0: a real logged shot outranks the scorer.
+    # Stage 0: a shot you liked outranks the scorer.
     shot = _usable_shot(data_dir, coffee)
 
     parts = [_ROAST_RATIONALE[roast]]
@@ -722,6 +735,20 @@ def recommend(
             parts.append(
                 f"'{close_call}' scored almost identically, so either is a reasonable first shot."
             )
+
+    if not shot:
+        history = _bean_shots(data_dir, coffee)
+        pulls = sum(not shots_mod.blocking_anomalies(s) for s in history)
+        if pulls:
+            times = "once" if pulls == 1 else f"{pulls} times"
+            parts.insert(0, f"You've pulled this coffee {times} but haven't said which was "
+                            "good, so this comes from the rules.")
+        if winner and history:
+            picked = next(p for p in profiles if p.get("name") == winner["name"]
+                          and p.get("source", "stock") == winner["source"])
+            warning = _disliked_note(data_dir, history, picked)
+            if warning:
+                parts.append(warning)
 
     # Freshness caps confidence regardless of how well a profile scored — the
     # puck itself is the unreliable part.

@@ -359,7 +359,7 @@ def test_engine_will_not_learn_from_a_flagged_shot():
     d = pathlib.Path(tempfile.mkdtemp())
     coffee = {"id": "flagged-bean", "name": "Flagged", "roastLevel": "light"}
     good = {"timestamp": "2026-09-05T10:00:00", "profileName": "Zer0",
-            "profileSource": "community", "durationSeconds": 30.0}
+            "profileSource": "community", "durationSeconds": 30.0, "rating": 4}
     shots.save_shot(d, coffee["id"], good)
     assert engine._usable_shot(d, coffee)["profileName"] == "Zer0"
 
@@ -367,7 +367,8 @@ def test_engine_will_not_learn_from_a_flagged_shot():
     shots.save_shot(d, coffee["id"], {**good, "timestamp": "2026-09-05T11:00:00",
                                       "profileName": "Londinium",
                                       "anomalies": ["truncated", "switchLeftOn"]})
-    assert engine._usable_shot(d, coffee) is None, "a flagged shot was reused as a recommendation"
+    assert engine._usable_shot(d, coffee)["profileName"] == "Zer0", \
+        "a flagged shot was reused as a recommendation"
 
 
 class _FakePlug:
@@ -1383,7 +1384,7 @@ def test_every_gate_asks_the_same_question():
     shot gets diagnosed but silently skipped for calibration."""
     import ast
 
-    for module, fn_name in (("diagnose", "diagnose"), ("engine", "_usable_shot"),
+    for module, fn_name in (("diagnose", "diagnose"), ("shots", "best_known"),
                             ("calibrate", "_observations")):
         src = (ROOT / "src" / "advisor" / f"{module}.py").read_text()
         fn = next(n for n in ast.walk(ast.parse(src))
