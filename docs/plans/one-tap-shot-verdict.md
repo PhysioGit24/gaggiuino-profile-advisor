@@ -127,22 +127,22 @@ Files: `shots.py`, `web.py`, `tests/test_offline.py`, `tests/test_integration.py
 | `comparedTo` | timestamp of the compared shot, fixed when the answer is given |
 | `grindSource` | "typed", or "carried" when the pre-filled number was left alone |
 
-- [ ] `shots.previous_shot(records, shot)`: newest earlier shot of the same bean with no
+- [x] `shots.previous_shot(records, shot)`: newest earlier shot of the same bean with no
   blocking anomaly, at most 14 days older. Unassigned shots have none.
-- [ ] `recent_summaries` adds the new fields and a `previous` object: timestamp,
+- [x] `recent_summaries` adds the new fields and a `previous` object: timestamp,
   duration, yield, grind, and whether its diagnosis said to change the grind.
-- [ ] `POST /api/shots/verdict` with `{timestamp, verdict, comparedTo, grindSetting,
+- [x] `POST /api/shots/verdict` with `{timestamp, verdict, comparedTo, grindSetting,
   grindSource}`. A null verdict clears `verdict` and `comparedTo`.
-- [ ] The server works out the previous shot itself. If it differs from the `comparedTo`
+- [x] The server works out the previous shot itself. If it differs from the `comparedTo`
   sent: 409, "A newer shot came in. Check which one you're comparing.", save nothing.
-- [ ] Unknown `verdict` or `grindSource` value: 400. Unknown shot: 404. Nothing to
+- [x] Unknown `verdict` or `grindSource` value: 400. Unknown shot: 404. Nothing to
   compare with: 400. Clearing always works on a known shot.
-- [ ] A missing `grindSource` leaves the saved one alone, so changing an answer doesn't
+- [x] A missing `grindSource` leaves the saved one alone, so changing an answer doesn't
   relabel a typed number. `/api/shots/rate` accepts the same optional field, because
   the pre-filled box is saved from there too. An empty grind clears both.
-- [ ] Uses the normal `do_POST` path (`web.refusal()`), and counts as activity for the
+- [x] Uses the normal `do_POST` path (`web.refusal()`), and counts as activity for the
   power timer like the other shot commands.
-- [ ] Tests: save, change, clear; each error; a request from another website is refused;
+- [x] Tests: save, change, clear; each error; a request from another website is refused;
   old shots without the fields still load.
 
 ### 5. Ask the question

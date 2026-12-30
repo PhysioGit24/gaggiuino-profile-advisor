@@ -858,6 +858,44 @@ def test_the_fast_limit_is_calibrated_on_whole_shot_length():
     assert "extracted in 20-20s" in out["FALLBACK_SLOW_SECONDS"]["observed"]
 
 
+def test_the_previous_shot_is_the_newest_clean_one_of_the_same_bean():
+    def s(ts, cid="bean", **kw):
+        return {"timestamp": ts, "coffeeId": cid, **kw}
+
+    now = s("2026-09-20T10:00:00+03:00")
+    found = lambda *records, shot=now: (shots.previous_shot(list(records), shot) or {}).get("timestamp")
+    older, newer = s("2026-09-18T10:00:00"), s("2026-09-19T10:00:00+03:00")   # one has no zone
+    assert found(newer, older, now) == newer["timestamp"]
+    assert found(older, s("2026-09-19T10:00:00", anomalies=["truncated"]),
+                 s("2026-09-19T11:00:00", "other"), s("2026-09-21T10:00:00"),
+                 s("garbage"), s(None), s(5)) == older["timestamp"]
+    assert found(s("2026-09-06T10:00:00+03:00")) == "2026-09-06T10:00:00+03:00"
+    assert found(s("2026-09-06T09:59:00+03:00")) is None
+    assert found(older, shot=s("garbage")) is None
+    for cid in (None, shots.UNASSIGNED):
+        assert found(s("2026-09-19T10:00:00", cid), shot=s(now["timestamp"], cid)) is None
+
+
+def test_recent_summaries_carry_the_answer_and_the_shot_before():
+    d = pathlib.Path(tempfile.mkdtemp())
+    shots.save_shot(d, "bean", {"timestamp": "2026-09-19T10:00:00", "durationSeconds": 26.0,
+                                "finalWeightGrams": 36.0, "grindSetting": "12",
+                                "diagnosis": {"change": "grind_finer"}})
+    shots.save_shot(d, "bean", {"timestamp": "2026-09-20T10:00:00", "verdict": "better",
+                                "comparedTo": "2026-09-19T10:00:00", "grindSource": "typed"})
+    new, old = shots.recent_summaries(d)
+    assert (new["verdict"], new["comparedTo"], new["grindSource"]) == (
+        "better", "2026-09-19T10:00:00", "typed")
+    assert new["previous"] == {"timestamp": "2026-09-19T10:00:00", "durationSeconds": 26.0,
+                               "yieldGrams": 36.0, "grindSetting": "12",
+                               "grindChangeAdvised": True}
+    assert old["verdict"] is old["comparedTo"] is old["grindSource"] is old["previous"] is None
+    # A typed yield beats the scale's, as on the page.
+    shots.annotate_shot(d, old["timestamp"], yieldGrams=34.5, diagnosis={"change": None})
+    previous = shots.recent_summaries(d)[0]["previous"]
+    assert previous["yieldGrams"] == 34.5 and previous["grindChangeAdvised"] is False
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

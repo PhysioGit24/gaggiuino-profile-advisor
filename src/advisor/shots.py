@@ -10,14 +10,17 @@ no active coffee land under the "_unassigned" id and can be reassigned later.
 import json
 import logging
 import pathlib
+from datetime import datetime, timedelta
 from typing import Any
 
-from advisor import jsonfile
+from advisor import clock, jsonfile
 from advisor.coffee_input import is_plain_id
 
 log = logging.getLogger(__name__)
 
 UNASSIGNED = "_unassigned"
+# Further back than this, nobody remembers how the shot tasted.
+PREVIOUS_MAX_AGE = timedelta(days=14)
 
 
 def _shots_dir(data_dir: pathlib.Path) -> pathlib.Path:
@@ -108,8 +111,47 @@ def recent_summaries(data_dir: pathlib.Path, limit: int = 10) -> list[dict[str, 
     key = (limit, str(data_dir), [(f, s.st_mtime_ns, s.st_size, s.st_ino) for f, s in stats])
     cached = _recent
     if cached is None or cached[0] != key:
-        cached = _recent = (key, [shot_summary(s) for s in list_shots(data_dir)[:limit]])
+        records = list_shots(data_dir)
+        cached = _recent = (key, [
+            {**shot_summary(s), "previous": _previous_summary(previous_shot(records, s))}
+            for s in records[:limit]])
     return cached[1]
+
+
+def _when(timestamp: Any) -> datetime | None:
+    """A shot's timestamp as a moment, or None. Old ones carry no zone: local."""
+    try:
+        when = datetime.fromisoformat(timestamp)
+    except (TypeError, ValueError):
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=clock.LOCAL)
+
+
+def previous_shot(records: list[dict[str, Any]], shot: dict[str, Any]) -> dict[str, Any] | None:
+    """The shot `shot` is compared with: the newest earlier clean one of its bean."""
+    cid, when = shot.get("coffeeId"), _when(shot.get("timestamp"))
+    if not cid or cid == UNASSIGNED or when is None:
+        return None
+    earlier = [
+        (then, s) for s in records
+        if s.get("coffeeId") == cid and not blocking_anomalies(s)
+        and (then := _when(s.get("timestamp")))
+        and timedelta(0) < when - then <= PREVIOUS_MAX_AGE]
+    return max(earlier, key=lambda pair: pair[0])[1] if earlier else None
+
+
+def _previous_summary(shot: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What the page needs to name the compared shot and pre-fill the grind."""
+    if shot is None:
+        return None
+    return {
+        "timestamp": shot.get("timestamp"),
+        "durationSeconds": shot.get("durationSeconds"),
+        "yieldGrams": shot.get("yieldGrams") or shot.get("finalWeightGrams") or None,
+        "grindSetting": shot.get("grindSetting"),
+        "grindChangeAdvised": (shot.get("diagnosis") or {}).get("change")
+        in ("grind_finer", "grind_coarser"),
+    }
 
 
 def assign_shot(data_dir: pathlib.Path, timestamp: str, to_coffee_id: str) -> bool:
@@ -231,6 +273,11 @@ def shot_summary(shot: dict[str, Any]) -> dict[str, Any]:
         "rating": shot.get("rating"),
         "notes": shot.get("notes"),
         "grindSetting": shot.get("grindSetting"),
+        # "typed", or "carried" when the pre-filled number was left alone.
+        "grindSource": shot.get("grindSource"),
+        # "better" / "same" / "worse" than the shot at `comparedTo`.
+        "verdict": shot.get("verdict"),
+        "comparedTo": shot.get("comparedTo"),
         # What you weighed in the cup, when you weighed it — the machine's own
         # yield is predictive at best and absent at worst.
         "yieldGrams": shot.get("yieldGrams"),

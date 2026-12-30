@@ -24,7 +24,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from advisor import (calibrate, capture, coffee_input, diagnose, engine, machine, power,
+from advisor import (calibrate, capture, coffee_input, diagnose, engine, jsonfile, machine, power,
                      prefs, preview, shots, store, sync, vision)
 
 # Reject decoded request bodies larger than this (base64 image uploads).
@@ -1546,6 +1546,20 @@ def refusal(headers) -> str | None:
     return None
 
 
+_GRIND_SOURCES = (None, "typed", "carried")
+
+
+def _grind_updates(body: dict) -> dict:
+    """The grind fields a request changes. Not sent: left alone. Empty: both go."""
+    if body.get("grindSetting") is None:
+        return {}
+    grind = str(body["grindSetting"]).strip() or None
+    updates = {"grindSetting": grind}
+    if grind is None or body.get("grindSource"):
+        updates["grindSource"] = body.get("grindSource") if grind else None
+    return updates
+
+
 class _Handler(BaseHTTPRequestHandler):
     data_dir: pathlib.Path
     machine_host: str
@@ -1624,6 +1638,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._handle_power()
             elif self.path == "/api/shots/rate":
                 self._handle_shot_rate()
+            elif self.path == "/api/shots/verdict":
+                self._handle_shot_verdict()
             elif self.path == "/api/shots/trace":
                 self._handle_shot_trace()
             elif self.path == "/api/calibration":
@@ -1743,8 +1759,10 @@ class _Handler(BaseHTTPRequestHandler):
             updates["rating"] = int(body["rating"])
         if body.get("notes") is not None:
             updates["notes"] = str(body["notes"]).strip() or None
-        if body.get("grindSetting") is not None:
-            updates["grindSetting"] = str(body["grindSetting"]).strip() or None
+        if body.get("grindSource") not in _GRIND_SOURCES:
+            self._send_json({"error": "Unknown grind source."}, status=400)
+            return
+        updates.update(_grind_updates(body))
         if body.get("yieldGrams") is not None:
             raw_yield = str(body["yieldGrams"]).strip()
             try:
@@ -1917,6 +1935,44 @@ class _Handler(BaseHTTPRequestHandler):
             body.get("profileSource", ""),
         )
         self._send_json({"activeCoffee": state})
+
+    def _handle_shot_verdict(self):
+        """Save "better / same / worse than the last one". Null clears it."""
+        self._touch_power()
+        try:
+            body = self._read_json()
+        except ValueError:
+            body = None
+        if not (isinstance(body, dict)
+                and isinstance(body.get("timestamp"), str) and body["timestamp"]
+                and "verdict" in body and body["verdict"] in (None, "better", "same", "worse")
+                and isinstance(body.get("comparedTo"), (str, type(None)))
+                and isinstance(body.get("grindSetting"), (str, int, float, type(None)))
+                and body.get("grindSource") in _GRIND_SOURCES):
+            self._send_json({"error": "That isn't an answer I understand."}, status=400)
+            return
+        ts, verdict = body["timestamp"], body["verdict"]
+        # One lock from reading to writing, so no new shot can land in between.
+        with jsonfile.lock(self.data_dir / "shots"):
+            records = shots.list_shots(self.data_dir)
+            shot = next((s for s in records if s.get("timestamp") == ts), None)
+            previous = shot and shots.previous_shot(records, shot)
+            error = None
+            if shot is None:
+                error = 404, "No shot with that timestamp."
+            elif verdict and previous is None:
+                error = 400, "There's no earlier shot to compare this one with."
+            elif verdict and previous["timestamp"] != body.get("comparedTo"):
+                error = 409, "A newer shot came in. Check which one you're comparing."
+            else:
+                shots.annotate_shot(
+                    self.data_dir, ts, verdict=verdict,
+                    comparedTo=previous["timestamp"] if verdict else None,
+                    **_grind_updates(body))
+        if error:
+            self._send_json({"error": error[1]}, status=error[0])
+            return
+        self._send_json({"ok": True, "recentShots": shots.recent_summaries(self.data_dir)})
 
     def _handle_shot_assign(self):
         self._touch_power()

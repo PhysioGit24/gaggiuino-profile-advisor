@@ -496,6 +496,83 @@ def test_rating_a_shot_replaces_its_automatic_diagnosis():
         httpd.server_close()
 
 
+def test_a_verdict_is_saved_changed_cleared_and_checked():
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from advisor import web
+
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    first, second = "2026-09-19T10:00:00+03:00", "2026-09-20T10:00:00+03:00"
+    shots.save_shot(data_dir, "bean", {"timestamp": first})
+    shots.save_shot(data_dir, "bean", {"timestamp": second})
+    touched = []
+    power = type("P", (), {"touch": lambda self: touched.append(1)})()
+    handler = type("H", (web._Handler,), {"data_dir": data_dir, "machine_host": "127.0.0.1:9",
+                                          "power": power})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def post(path="verdict", **body):
+        return httpx.post(f"{base}/api/shots/{path}", json=body)
+
+    def saved(ts=second):
+        rec = next(s for s in shots.list_shots(data_dir) if s["timestamp"] == ts)
+        return {k: rec[k] for k in ("verdict", "comparedTo", "grindSetting", "grindSource") if k in rec}
+
+    answer = {"timestamp": second, "verdict": "better", "comparedTo": first}
+    try:
+        r = post(**answer, grindSetting="12", grindSource="carried")
+        assert r.status_code == 200 and r.json()["ok"], r.text
+        assert r.json()["recentShots"][0]["verdict"] == "better"
+        assert saved() == {"verdict": "better", "comparedTo": first,
+                           "grindSetting": "12", "grindSource": "carried"}
+        assert touched
+        # Changing the answer doesn't relabel the number.
+        assert post(**{**answer, "verdict": "worse"}, grindSetting="12").status_code == 200
+        assert saved()["verdict"] == "worse" and saved()["grindSource"] == "carried"
+        assert post(timestamp=second, verdict=None).status_code == 200
+        assert saved() == {"grindSetting": "12", "grindSource": "carried"}
+
+        assert post("rate", timestamp=second, grindSetting="11", grindSource="typed").status_code == 200
+        assert saved() == {"grindSetting": "11", "grindSource": "typed"}
+        assert post("rate", timestamp=second, grindSetting="11").status_code == 200
+        assert saved()["grindSource"] == "typed"
+        assert post("rate", timestamp=second, grindSetting="9", grindSource="guess").status_code == 400
+        assert saved()["grindSetting"] == "11"
+        assert post("rate", timestamp=second, grindSetting="").status_code == 200
+        assert saved() == {}
+
+        for bad, status in (
+            ({**answer, "verdict": "great"}, 400),
+            ({**answer, "verdict": ["better"]}, 400),
+            ({**answer, "comparedTo": 5}, 400),
+            ({**answer, "timestamp": 5}, 400),
+            ({**answer, "grindSource": "guess"}, 400),
+            ({**answer, "grindSetting": ["12"]}, 400),
+            ({"timestamp": second}, 400),                       # no verdict at all
+            ({**answer, "timestamp": "2026-01-01T00:00:00"}, 404),
+            ({**answer, "timestamp": first}, 400),              # nothing before it
+            ({**answer, "comparedTo": "2026-09-18T10:00:00"}, 409),
+        ):
+            r = post(**bad)
+            assert r.status_code == status and r.json()["error"], (bad, r.text)
+        for raw in (b"[1]", b"{not json", b""):
+            assert httpx.post(f"{base}/api/shots/verdict", content=raw).status_code == 400, raw
+        r = post(**{**answer, "comparedTo": None})
+        assert r.json()["error"] == "A newer shot came in. Check which one you're comparing."
+        r = httpx.post(f"{base}/api/shots/verdict", json=answer,
+                       headers={"Origin": "http://evil.example"})
+        assert r.status_code == 403
+        assert saved() == {}
+        # Clearing works with nothing to compare with.
+        assert post(timestamp=first, verdict=None).status_code == 200
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def _card_shot(shot_id, when, pour_to=37.0, seconds=30):
     """A memory-card shot: integers scaled by ten, opening on an un-tared cup."""
     n = seconds * 2
