@@ -24,12 +24,15 @@ real trace data yet, so expect to tune them — the tests pin behaviour against
 synthetic traces, not these numbers.
 """
 
+import logging
 import re
 from typing import Any
 
 from advisor import pour
 from advisor import shape as shape_mod
 from advisor import shots as shots_mod
+
+log = logging.getLogger(__name__)
 
 # Weight at which we call it "first drop". Predictive weight jitters around zero
 # before anything reaches the cup.
@@ -378,9 +381,15 @@ def _detect_channeling(flow: list[float | None], pressure: list[Any]) -> bool:
 
 
 def _finer_streak(history: list[dict[str, Any]]) -> int:
-    """How many recent shots in a row were already told to go finer."""
+    """How many recent shots in a row were already told to go finer.
+
+    Every saved shot gets a verdict, so only shots with a rating, note or grind
+    setting count: otherwise advice nobody saw would trip "stop going finer".
+    """
     streak = 0
     for shot in history:
+        if not any(shot.get(k) for k in ("rating", "notes", "grindSetting")):
+            continue
         verdict = (shot.get("diagnosis") or {}).get("change")
         if verdict == "grind_finer":
             streak += 1
@@ -621,6 +630,44 @@ def diagnose(
         )
     return result(None, "This one landed — keep everything where it is.",
                   [_timing_line(facts, target)], confidence="high")
+
+
+def for_shot(data_dir, shot: dict[str, Any]) -> dict[str, Any]:
+    """`diagnose()` for a shot, with its profile, bean and earlier shots looked up.
+
+    `shot["coffeeId"]` says whose history it is; an unassigned shot has none.
+    """
+    from advisor import machine, store
+
+    # By name, in whichever library has it — a shot pulled on the machine's own
+    # selection is sourced "machine", which no local library is named.
+    profile = machine.resolve_profile(
+        data_dir, shot.get("profileSource") or "", shot.get("profileName") or ""
+    )
+    cid = shot.get("coffeeId")
+    history = [] if not cid or cid == shots_mod.UNASSIGNED else [
+        s for s in shots_mod.list_shots(data_dir, cid)
+        if s.get("timestamp", "") < shot.get("timestamp", "")]
+    # The bean record qualifies a verdict: a blend can taste split without
+    # anything being wrong with the puck, and an old bag explains astringency.
+    return diagnose(shot, profile, history=history,
+                    coffee=store.load_by_shot_id(data_dir, cid), data_dir=data_dir)
+
+
+def stored(result: dict[str, Any]) -> dict[str, Any]:
+    """The part of a diagnosis saved on the shot. `suggested` is what puts the
+    push button on a recipe verdict, and its absence keeps it off a grind one."""
+    keys = ("change", "headline", "confidence", "evidence", "secondary", "suggested")
+    return {k: result[k] for k in keys if k in result}
+
+
+def attach(data_dir, shot: dict[str, Any], coffee_id: str | None) -> None:
+    """Diagnose a shot about to be saved. Never raises: the record comes first."""
+    try:
+        shot["diagnosis"] = stored(for_shot(data_dir, {**shot, "coffeeId": coffee_id}))
+    except Exception:
+        log.exception("Couldn't diagnose the shot at %s — saving it without one.",
+                      shot.get("timestamp"))
 
 
 def _clock(facts: dict[str, Any]) -> float:

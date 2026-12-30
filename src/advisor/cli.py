@@ -771,19 +771,11 @@ def cmd_diagnose(args: argparse.Namespace) -> None:
     if updates:
         shot = shots.annotate_shot(data_dir, shot["timestamp"], **updates) or {**shot, **updates}
 
-    # By name, from whichever library has it — a shot pulled on the machine's own
-    # selection is sourced "machine", which is not a local library.
+    result = diagnose.for_shot(data_dir, shot)
+    # Only to say when the comparison had no profile to go on.
     profile = machine.resolve_profile(
         data_dir, shot.get("profileSource") or "", shot.get("profileName") or ""
     )
-
-    # Earlier shots on the same bean, newest first — the Cameron guard reads this.
-    history = [s for s in records
-               if s.get("coffeeId") == shot.get("coffeeId") and s.get("timestamp") < shot.get("timestamp", "")]
-
-    coffee = store.load_by_shot_id(data_dir, shot.get("coffeeId"))
-    result = diagnose.diagnose(shot, profile, history=history, coffee=coffee,
-                               data_dir=data_dir)
     facts = result["facts"]
 
     print()
@@ -815,14 +807,7 @@ def cmd_diagnose(args: argparse.Namespace) -> None:
 
     # Persist the verdict so the next diagnosis can see what was already advised
     # (the Cameron guard counts consecutive "finer" calls).
-    stored = {
-        "change": result["change"],
-        "headline": result["headline"],
-        "confidence": result["confidence"],
-    }
-    if result.get("suggested"):
-        stored["suggested"] = result["suggested"]
-    shots.annotate_shot(data_dir, shot["timestamp"], diagnosis=stored)
+    shots.annotate_shot(data_dir, shot["timestamp"], diagnosis=diagnose.stored(result))
 
 
 def _one_off_overrides(coffee: dict, args: argparse.Namespace) -> dict:

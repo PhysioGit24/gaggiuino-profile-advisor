@@ -145,15 +145,45 @@ def test_without_taste_notes_it_says_so_instead_of_guessing():
 def test_the_cameron_guard_stops_a_third_consecutive_finer():
     """Extraction yield vs grind has a peak (Cameron et al. 2020) — past it,
     finer grinds channel and extract less, so repeating the advice can't work."""
-    history = [{"diagnosis": {"change": "grind_finer"}}, {"diagnosis": {"change": "grind_finer"}}]
+    acted = {"grindSetting": "12", "diagnosis": {"change": "grind_finer"}}
+    history = [acted, acted]
     d = diagnose.diagnose(_gusher(), BLOOMING, target_yield_grams=45.0, history=history)
     assert d["change"] == "dose_or_prep", d["headline"]
     assert any("Cameron" in e or "extract less" in e for e in d["evidence"])
 
     # One prior "finer" is still fine to repeat.
     d1 = diagnose.diagnose(_gusher(), BLOOMING, target_yield_grams=45.0,
-                           history=[{"diagnosis": {"change": "grind_finer"}}])
+                           history=[acted])
     assert d1["change"] == "grind_finer"
+
+
+def test_advice_nobody_acted_on_does_not_count_towards_the_guard():
+    """Every saved shot gets a verdict now; only ones with feedback were looked at."""
+    ignored = {"diagnosis": {"change": "grind_finer"}}
+    d = diagnose.diagnose(_gusher(), BLOOMING, target_yield_grams=45.0, history=[ignored] * 3)
+    assert d["change"] == "grind_finer", d["headline"]
+    for key, value in (("rating", 2), ("notes", "sour"), ("grindSetting", "12")):
+        d = diagnose.diagnose(_gusher(), BLOOMING, target_yield_grams=45.0,
+                              history=[{**ignored, key: value}, ignored, {**ignored, key: value}])
+        assert d["change"] == "dose_or_prep", key
+
+
+def test_for_shot_reads_only_earlier_shots_of_the_same_coffee():
+    import tempfile
+
+    from advisor import shots
+
+    data = pathlib.Path(tempfile.mkdtemp())
+    for cid, ts in (("a", "1"), ("a", "3"), ("b", "0"), (None, "0")):
+        shots.save_shot(data, cid, {"timestamp": ts})
+    seen, real = [], diagnose.diagnose
+    diagnose.diagnose = lambda shot, profile=None, **kw: seen.append(kw["history"]) or {}
+    try:
+        for cid in ("a", None, shots.UNASSIGNED):
+            diagnose.for_shot(data, {"timestamp": "2", "coffeeId": cid})
+    finally:
+        diagnose.diagnose = real
+    assert [[s["timestamp"] for s in h] for h in seen] == [["1"], [], []]
 
 
 def test_a_shot_with_no_weight_is_not_diagnosed():
@@ -199,13 +229,13 @@ def test_only_recipe_verdicts_get_pushable_parameters():
 
 
 def test_the_stored_verdict_keeps_its_pushable_parameters():
-    """web/cli persist the diagnosis onto the shot; dropping `suggested` there
-    silently removes the push button, which is how it broke the first time."""
-    import ast
-
-    for name in ("web.py", "cli.py"):
-        src = (ROOT / "src" / "advisor" / name).read_text()
-        assert '"suggested"' in src, f"{name} does not persist suggested"
+    """Dropping `suggested` from the saved part silently removes the push button,
+    which is how it broke the first time."""
+    result = diagnose.diagnose({**_on_target(), "notes": "sour", "targetTemperatureC": 93.0},
+                               BLOOMING, target_yield_grams=45.0)
+    kept = diagnose.stored(result)
+    assert kept["suggested"] == result["suggested"] and kept["evidence"] == result["evidence"]
+    assert "facts" not in kept
 
 
 # ── taste that the grinder cannot fix ───────────────────────────────────────────

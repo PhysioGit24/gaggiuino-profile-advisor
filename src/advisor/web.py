@@ -1736,30 +1736,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "No shot with that timestamp."}, status=404)
             return
 
-        # By name, in whichever library has it — a shot pulled on the machine's
-        # own selection is sourced "machine", which no local library is named.
-        profile = machine.resolve_profile(
-            self.data_dir, shot.get("profileSource") or "", shot.get("profileName") or ""
-        )
-        history = [s for s in shots.list_shots(self.data_dir, shot.get("coffeeId"))
-                   if s.get("timestamp") < ts]
-        # The bean record qualifies a verdict: a blend can taste split without
-        # anything being wrong with the puck, and an old bag explains astringency.
-        coffee = store.load_by_shot_id(self.data_dir, shot.get("coffeeId"))
-        result = diagnose.diagnose(shot, profile, history=history, coffee=coffee,
-                                   data_dir=self.data_dir)
-        stored = {
-            "change": result["change"],
-            "headline": result["headline"],
-            "confidence": result["confidence"],
-            "evidence": result["evidence"],
-            "secondary": result["secondary"],
-        }
-        # Carry the concrete params through — this is what puts the push button
-        # on a recipe verdict, and its absence is what keeps it off a grind one.
-        if result.get("suggested"):
-            stored["suggested"] = result["suggested"]
-        shots.annotate_shot(self.data_dir, ts, diagnosis=stored)
+        result = diagnose.for_shot(self.data_dir, shot)
+        shots.annotate_shot(self.data_dir, ts, diagnosis=diagnose.stored(result))
         self._send_json({"diagnosis": result})
 
     def _prefs_payload(self) -> dict:

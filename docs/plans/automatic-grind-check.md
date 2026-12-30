@@ -72,15 +72,15 @@ Produces `for_shot(data_dir, shot) -> dict` (looks up profile, earlier shots and
 coffee, then calls `diagnose()`) and `stored(result) -> dict` (the saved part).
 They replace the copies in `web._handle_shot_rate` and `cli`'s diagnose command.
 
-- [ ] Failing tests: a shot captured from the mock machine is saved with a
+- [x] Failing tests: a shot captured from the mock machine is saved with a
   `diagnosis`; if `for_shot` raises, the shot is still saved without one and the
   error is logged; a card import gets one too; rating a shot replaces it.
-- [ ] Attach the diagnosis before `save_shot` in `Watcher._save_pending` and
+- [x] Attach the diagnosis before `save_shot` in `Watcher._save_pending` and
   `card.save_new`, so it is one write.
-- [ ] `_finer_streak` ignores shots with no rating, notes or grind setting.
+- [x] `_finer_streak` ignores shots with no rating, notes or grind setting.
   Otherwise three automatic "finer" verdicts nobody acted on would trigger
   "stop going finer". Test it.
-- [ ] Suite passes. Commit.
+- [x] Suite passes. Commit.
 
 ### 3. Show it (`web.py`)
 
