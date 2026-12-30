@@ -5,6 +5,10 @@ Stage-0 history fast path already reads (`engine._bean_shots`): a top-level
 {coffeeId, shots:[...]} where each shot carries timestamp/profileName/profileSource.
 We add the actual brew trace and a few summary numbers on top. Shots recorded with
 no active coffee land under the "_unassigned" id and can be reassigned later.
+
+What the user says about a shot lives on it: a rating, or a better/same/worse
+`verdict` against the shot at `comparedTo`. That evidence, not recency, picks the
+bean's best shot (`best_known`); `comparisons` pairs the answered shots for export.
 """
 
 import json

@@ -10,6 +10,9 @@ explicit confirm — the same "print the diff, ask, then push" contract.
 
 There is no login, so every POST is checked for where it came from: see `refusal`.
 
+After a shot the page asks one question, better, same or worse than the last
+one; rating and notes are under "More".
+
 The page has a coffee library (reuse a previously-searched bean by name). It is
 English only, but names render with dir="auto" so Hebrew displays correctly.
 """
@@ -25,8 +28,8 @@ import urllib.parse
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from advisor import (calibrate, capture, clock, coffee_input, diagnose, engine, jsonfile, machine, power,
-                     prefs, preview, shots, store, sync, vision)
+from advisor import (calibrate, capture, clock, coffee_input, diagnose, engine, jsonfile,
+                     machine, power, prefs, preview, shots, store, sync, vision)
 
 # Reject decoded request bodies larger than this (base64 image uploads).
 _MAX_BODY_BYTES = 12 * 1024 * 1024

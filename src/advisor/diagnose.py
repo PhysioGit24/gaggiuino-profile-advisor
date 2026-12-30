@@ -25,6 +25,9 @@ that tastes sour is channeling, a slow shot that tastes bitter is too fine.
 Identical traces, opposite advice. So taste words are mined from the shot's
 notes; with none, the diagnosis stays on flow and says so rather than guessing.
 
+**A shot you liked needs no fixing.** Rated 4 or 5 with no complaint in the
+notes, it is left alone whatever the clock or the curve say.
+
 Thresholds are named constants with the reasoning attached. There is very little
 real trace data yet, so expect to tune them — the tests pin behaviour against
 synthetic traces, not these numbers.

@@ -178,7 +178,7 @@ Files: `shots.py`, `cli.py`, `tests/test_offline.py`
   one; the command sends nothing to the machine.
 
 ### 7. Update the docs
-- [ ] `README.md` (diagnosing a shot, the history rule in "How the recommendation
+- [x] `README.md` (diagnosing a shot, the history rule in "How the recommendation
   works", the export command), `docs/SPEC.md` 3.0, 3.1 and 5, the storage part of
   `docs/DESIGN.md`, docstrings of changed modules. Leave `docs/case-study.md` alone.
 

@@ -202,8 +202,14 @@ to change next — **one thing at a time**, because changing three at once makes
 next shot undiagnosable.
 
 Every shot gets a verdict as it is saved, and the newest one sits at the top with
-its curve open. Add a rating, a note or your grind and press **"Save & update"** to
-refine it. Press the push button, **"Not this time"** or **"Got it"**, and it collapses into a one-liner in the list below — so the top of the
+its curve open, asking one question: **better, same or worse** than the last one?
+The shot it means is named ("yesterday 09:12, 36 g in 26 s"): the newest earlier
+shot of the same coffee, at most 14 days older, that capture didn't flag. One tap
+saves; the same button again clears it. The grind box already holds last time's
+number (left empty when last time's advice was to move the grinder). A rating, a
+note, the yield and the profile are under **More**; **"Save & update"** there
+refines the diagnosis. A shot rated 4 or 5 with no complaint (sour, bitter,
+astringent, thin, flat) is never told to change anything. Press the push button, **"Not this time"** or **"Got it"**, and it collapses into a one-liner in the list below — so the top of the
 page is only ever the shot still waiting on a decision. "Reopen this one" brings
 it back.
 
@@ -213,7 +219,7 @@ weight gets the right one in grams, and time runs along the bottom in seconds.
 Commanded pressure and flow are drawn dashed behind the measured ones, so you
 can see where the puck disagreed with the profile.
 
-Beside the rating there are three fields worth filling in: **notes** (the taste
+Beside the rating there are fields worth filling in: **notes** (the taste
 words are what give the verdict its direction), **grind**, and **yield in grams**
 — on a machine with no working scale feed, the yield you weighed is the only
 yield there is. There is also a **profile picker**, defaulting to the profile the
@@ -238,8 +244,9 @@ How it works, and its limits:
   predictive weight is derived from pump flow, so the weight curve is differentiated
   back into g/s and compared against the ml/s the profile commands. Capture runs at
   10 Hz for this reason — differentiating noise needs the samples.
-- **Fast/slow is judged on flow, not the clock.** A profile's phase durations are
-  ceilings, not expectations.
+- **Fast/slow is judged on flow where the profile commands one.** A profile's phase
+  durations are ceilings, not expectations. Otherwise the clock decides: "fast" on
+  the length of the whole shot, "slow" on the time since the first drop.
 - **Channeling never gets a grind recommendation.** A flow spike with a simultaneous
   pressure sag means water found a crack — that's distribution, and grinding finer
   makes it worse.
@@ -252,6 +259,24 @@ How it works, and its limits:
 
 Thresholds are calibrated against synthetic traces so far — expect to tune them once
 there are real shots behind them.
+
+#### Exporting your comparisons
+
+```bash
+.venv/bin/recommend export-verdicts              # data/state/verdicts.json
+.venv/bin/recommend export-verdicts --out x.json # the folder must exist
+```
+
+Writes each answered pair (bean, roast level, both shots' settings and results, the
+answer, and what changed in grind, temperature, dose, target yield and profile) and
+prints how many shots could be answered, were answered, are usable (grind known on
+both sides and something changed) and how many beans that covers. A value missing on
+either side is "unknown", not "unchanged". Only local files are read, and no curves
+are written. Nothing in this project learns from the file.
+
+Dose, target yield and profile are recorded as each shot starts, from **this app's
+local copy** of the profile. An edit made on the machine's touchscreen and not synced
+(`recommend sync`) isn't seen.
 
 ### Starting the machine (smart plug)
 
@@ -303,7 +328,7 @@ rather than around the coffee form you fill in once a week. Dark, English only.
 
 | View | What it's for |
 |---|---|
-| **Shot** (home) | Machine state and power, the live readout while pulling, the last shot with its rating and verdict, earlier shots as one-liners that expand. |
+| **Shot** (home) | Machine state and power, the live readout while pulling, the last shot with its better/same/worse question and verdict, earlier shots as one-liners that expand. |
 | **Coffee** | The profile recommender, behind a button at the bottom — a weekly errand, not the front page. Bag scanning lives here. |
 | **Machine** | The Gaggiuino's own page, full screen. |
 
@@ -343,6 +368,7 @@ else) — inputs and rendered names keep `dir="auto"`.
 | `diagnose` | Read a captured shot and say what to change next. `--rate N --notes "..." --grind X`. |
 | `profiles` | List the profiles on the machine, grouped by bean. `--dedupe` finds duplicates; add `--apply` to delete them. |
 | `prefs` | Your standing temperature / ratio offsets, applied to every recommendation. |
+| `export-verdicts` | Write your better/same/worse answers to JSON. `--out FILE`. |
 | `calibrate` | Show what your own rated shots have adjusted, with the evidence. `--reset` / `--enable`. |
 | `roast` | Measure roast level from a photo with a reference card in frame. Needs `pip install -e ".[roast]"`; see [`docs/capture-protocol.md`](docs/capture-protocol.md). |
 | `wsprobe` | Dump the machine's websocket feed (read-only, sends nothing). |
@@ -391,9 +417,13 @@ needs. The best score wins; the next two are offered as alternatives, each expla
 by the one biggest way it differs. Unsafe profiles and ones written to brew 300 g of
 filter coffee are excluded outright.
 
-A shot you've logged for the coffee short-circuits all of this: your own result beats
-any rule — unless the shot itself went wrong (a 6-second gusher isn't a result worth
-repeating).
+A shot you've said was good short-circuits all of this: your own result beats any
+rule. Being the latest is not enough. Oldest first, a shot becomes the best one when
+you rate it 4 or 5 (unless the current best is rated higher), when you say it beat
+the best (or there is none yet), or, with no best yet, when you say the shot after it
+was worse. Shots that went wrong (flagged, under 12 s or over 90 s, rated 1 or 2)
+never count. With no best shot the rules decide, and the explanation says so; it also
+says when your last shot on the picked profile went badly.
 
 The brewing logic behind this lives in [`docs/domain-knowledge.md`](docs/domain-knowledge.md),
 the espresso-science sources it rests on in [`docs/research-sources.md`](docs/research-sources.md),
@@ -426,7 +456,7 @@ No memory card required: while the web UI is running it polls the machine's live
 it detects a brew, records the whole trace. Set the **active coffee** in the UI (or
 press *"I'm brewing this"* on a recommendation) and the next shot is tagged to it;
 brews with nothing set are saved as *unassigned* to tag later. This feeds the
-recommender's history fast-path — a good shot becomes next time's recommendation.
+recommender's history fast-path — a shot you liked becomes next time's recommendation.
 
 The yield is read from the pour itself, so the cup's weight before the tare and the
 cup being lifted off don't count.
@@ -455,7 +485,8 @@ data/
     stock/     pulled from your machine
     _raw/      original firmware JSON, kept so a profile can be pushed back faithfully
   shots/       recorded shot traces, one file per coffee (+ _unassigned)
-  state/       active-coffee selection, machine address, cached profile list
+  state/       active-coffee selection, machine address, cached profile list,
+               exported verdicts
 ```
 
 Profiles come from **your machine** (stock) and the Gaggiuino **community** branch —
