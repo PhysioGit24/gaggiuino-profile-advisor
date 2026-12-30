@@ -515,7 +515,8 @@ def test_a_verdict_is_saved_changed_cleared_and_checked():
     shots.save_shot(data_dir, "bean", {"timestamp": first})
     shots.save_shot(data_dir, "bean", {"timestamp": second})
     touched = []
-    power = type("P", (), {"touch": lambda self: touched.append(1)})()
+    power = type("P", (), {"touch": lambda self: touched.append(1),
+                           "snapshot": lambda self: {"configured": False}})()
     handler = type("H", (web._Handler,), {"data_dir": data_dir, "machine_host": "127.0.0.1:9",
                                           "power": power})
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -530,6 +531,9 @@ def test_a_verdict_is_saved_changed_cleared_and_checked():
         return {k: rec[k] for k in ("verdict", "comparedTo", "grindSetting", "grindSource") if k in rec}
 
     answer = {"timestamp": second, "verdict": "better", "comparedTo": first}
+    # The page names the compared shot's day by these, not by the browser's clock.
+    today, yesterday = httpx.get(f"{base}/api/machine").json()["days"]
+    assert today == str(clock.today()) and yesterday == str(clock.today() - timedelta(days=1))
     try:
         r = post(**answer, grindSetting="12", grindSource="carried")
         assert r.status_code == 200 and r.json()["ok"], r.text

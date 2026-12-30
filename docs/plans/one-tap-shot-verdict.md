@@ -148,18 +148,18 @@ Files: `shots.py`, `web.py`, `tests/test_offline.py`, `tests/test_integration.py
 ### 5. Ask the question
 File: `web.py`
 
-- [ ] `rateBlock`: compared shot and three buttons first, then the grind box. Stars,
+- [x] `rateBlock`: compared shot and three buttons first, then the grind box. Stars,
   notes, yield, profile and "Save & update" go under a "More" toggle, open if the shot
   already has a rating or notes.
-- [ ] No previous shot: "First shot of this coffee. Next time I'll ask how it compares."
+- [x] No previous shot: "First shot of this coffee. Next time I'll ask how it compares."
   Unassigned: "Assign this shot to a coffee to compare it."
-- [ ] Pre-fill the grind box from the previous shot, labelled "same as last time". If the
+- [x] Pre-fill the grind box from the previous shot, labelled "same as last time". If the
   previous diagnosis said to change the grind, leave it empty with the placeholder
   "was 12 — now?", so an old number isn't saved by accident.
-- [ ] Buttons at least 44 px high, show the saved choice, use `aria-pressed`.
-- [ ] Add the new fields to the signature in `renderShots`, and blur the button after
+- [x] Buttons at least 44 px high, show the saved choice, use `aria-pressed`.
+- [x] Add the new fields to the signature in `renderShots`, and blur the button after
   saving: that function skips redrawing while anything in the card has focus.
-- [ ] Check in a browser at phone width against the mock: two shots, tap, reload, change,
+- [x] Check in a browser at phone width against the mock: two shots, tap, reload, change,
   clear. `/_sim/brew` shots are too short to be kept, so seed with `shots.save_shot`.
 
 ### 6. Export the comparisons
