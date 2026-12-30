@@ -538,6 +538,28 @@ def test_a_rule_pick_you_disliked_is_named_but_not_changed():
         assert ("grind may be the cause" in rec["rationale"]) == bool(extra), rec["rationale"]
 
 
+def test_one_unjudged_pull_is_worded_for_one():
+    d = pathlib.Path(tempfile.mkdtemp())
+    coffee = _coffee(roastLevel="light")
+    shots.save_shot(d, coffee["id"], _s(1))
+    assert engine.recommend(coffee, _library(), d)["rationale"].startswith(
+        "You've pulled this coffee once but haven't said if it was good, "
+        "so this comes from the rules.")
+
+
+def test_a_winner_missing_from_the_library_skips_the_warning():
+    d = pathlib.Path(tempfile.mkdtemp())
+    coffee = _coffee(roastLevel="light")
+    shots.save_shot(d, coffee["id"], _s(1, rating=1))
+    real = matching.rank
+    matching.rank = lambda *a: [{**r, "source": "elsewhere"} for r in real(*a)]
+    try:
+        rec = engine.recommend(coffee, _library(), d)
+    finally:
+        matching.rank = real
+    assert "grind may be the cause" not in rec["rationale"]
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
