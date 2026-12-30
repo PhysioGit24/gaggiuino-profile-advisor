@@ -1010,7 +1010,7 @@ const stars = n => "★★★★★".slice(0, n || 0) + "☆☆☆☆☆".slice(
 // Slice, never parse: Date() would re-shift the handful of legacy naive stamps.
 const fmtTs = ts => String(ts || "").slice(0, 16).replace("T", " ");
 // Shots you've finished with. The newest shot sits open with its controls until
-// you've diagnosed it and decided whether to push; then it collapses into the
+// you've dealt with its verdict; then it collapses into the
 // list like every other one, so the top of the page is only ever the thing that
 // still wants a decision. Per-browser, and only a hint — losing it re-opens a
 // card, which is harmless.
@@ -1150,6 +1150,7 @@ function renderLastShot(s) {
       <div class="chart" id="chart-${esc(s.timestamp)}"></div>
     </div>`;
   wireShot(box, s);
+  showLeadChart(s.timestamp);
 }
 
 const flagLine = s => (s.anomalies || []).length
@@ -1174,7 +1175,7 @@ function rateBlock(s) {
       <input class="yield num" data-ts="${ts}" dir="ltr" inputmode="decimal"
              placeholder="${s.finalWeightGrams ? "yield g" : "yield g — type it"}"
              value="${s.yieldGrams != null ? esc(s.yieldGrams) : ""}">
-      <button class="btn primary rsave" data-ts="${ts}">Diagnose</button>
+      <button class="btn primary rsave" data-ts="${ts}">Save &amp; update</button>
       <button class="btn rchart" data-ts="${ts}">curve</button>
     </div>
     <div class="profrow">
@@ -1332,16 +1333,43 @@ async function assignShot(ts) {
   refresh();
 }
 
-async function toggleChart(ts) {
-  const box = $("chart-" + ts);
-  if (!box) return;
-  if (box.innerHTML) { box.innerHTML = ""; return; }
-  box.textContent = "…";
+// The newest shot's card shows its curve unasked. It is redrawn with the card, so
+// keep what was fetched, and remember if you closed it.
+let leadChart = {ts: null};
+async function showLeadChart(ts) {
+  if (leadChart.ts !== ts) leadChart = {ts, html: "", closed: false, loading: false};
+  const mine = leadChart, box = $("chart-" + ts);
+  if (mine.closed || !box) return;
+  box.innerHTML = mine.html || "…";
+  if (mine.html || mine.loading) return;
+  mine.loading = true;
+  const got = await fetchChart(ts);
+  mine.loading = false;
+  if (got.ok) mine.html = got.html;          // a failure is tried again on the next redraw
+  const now = $("chart-" + ts);              // the card may have been redrawn meanwhile
+  if (now && leadChart === mine && !mine.closed) now.innerHTML = got.html;
+}
+
+async function fetchChart(ts) {
   try {
     const j = await (await fetch("/api/shots/trace", {method:"POST",
       headers:{"Content-Type":"application/json"}, body: JSON.stringify({timestamp: ts})})).json();
-    box.innerHTML = j.trace ? shotChart(j.trace, j) : esc(j.error || "no trace");
-  } catch (e) { box.textContent = String(e); }
+    return j.trace ? {ok: true, html: shotChart(j.trace, j)}
+                   : {ok: false, html: esc(j.error || "no trace")};
+  } catch (e) { return {ok: false, html: esc(String(e))}; }
+}
+
+async function toggleChart(ts) {
+  const box = $("chart-" + ts);
+  if (!box) return;
+  if (box.closest("#lastShot")) {
+    leadChart.closed = !!box.innerHTML;
+    if (leadChart.closed) box.innerHTML = ""; else showLeadChart(ts);
+    return;
+  }
+  if (box.innerHTML) { box.innerHTML = ""; return; }
+  box.textContent = "…";
+  box.innerHTML = (await fetchChart(ts)).html;
 }
 
 // Two Y scales, because the numbers are not comparable: pressure and flow share
@@ -1372,7 +1400,7 @@ function shotChart(tr, meta) {
   const series = [
     {key:"pressure",       label:(meta && meta.commanded) ? "commanded pressure" : "pressure",
                                                  unit:"bar",  hi:LEFT_HI,  colour:"var(--accent)"},
-    {key:"targetPressure", label:"target bar",   unit:"bar",  hi:LEFT_HI,  colour:"var(--accent)", dash:"4 3", faint:1},
+    {key:"targetPressure", label:"target / limit bar", unit:"bar",  hi:LEFT_HI,  colour:"var(--accent)", dash:"4 3", faint:1},
     {key:"flow",           label:(meta && meta.commanded) ? "commanded flow"
                                   : (meta && meta.flowDerived) ? "flow (from weight)" : "flow",
                                                  unit:(meta && meta.commanded) ? "ml/s" : "g/s",
@@ -1736,30 +1764,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "No shot with that timestamp."}, status=404)
             return
 
-        # By name, in whichever library has it — a shot pulled on the machine's
-        # own selection is sourced "machine", which no local library is named.
-        profile = machine.resolve_profile(
-            self.data_dir, shot.get("profileSource") or "", shot.get("profileName") or ""
-        )
-        history = [s for s in shots.list_shots(self.data_dir, shot.get("coffeeId"))
-                   if s.get("timestamp") < ts]
-        # The bean record qualifies a verdict: a blend can taste split without
-        # anything being wrong with the puck, and an old bag explains astringency.
-        coffee = store.load_by_shot_id(self.data_dir, shot.get("coffeeId"))
-        result = diagnose.diagnose(shot, profile, history=history, coffee=coffee,
-                                   data_dir=self.data_dir)
-        stored = {
-            "change": result["change"],
-            "headline": result["headline"],
-            "confidence": result["confidence"],
-            "evidence": result["evidence"],
-            "secondary": result["secondary"],
-        }
-        # Carry the concrete params through — this is what puts the push button
-        # on a recipe verdict, and its absence is what keeps it off a grind one.
-        if result.get("suggested"):
-            stored["suggested"] = result["suggested"]
-        shots.annotate_shot(self.data_dir, ts, diagnosis=stored)
+        result = diagnose.for_shot(self.data_dir, shot)
+        shots.annotate_shot(self.data_dir, ts, diagnosis=diagnose.stored(result))
         self._send_json({"diagnosis": result})
 
     def _prefs_payload(self) -> dict:

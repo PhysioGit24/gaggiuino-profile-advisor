@@ -145,15 +145,45 @@ def test_without_taste_notes_it_says_so_instead_of_guessing():
 def test_the_cameron_guard_stops_a_third_consecutive_finer():
     """Extraction yield vs grind has a peak (Cameron et al. 2020) — past it,
     finer grinds channel and extract less, so repeating the advice can't work."""
-    history = [{"diagnosis": {"change": "grind_finer"}}, {"diagnosis": {"change": "grind_finer"}}]
+    acted = {"grindSetting": "12", "diagnosis": {"change": "grind_finer"}}
+    history = [acted, acted]
     d = diagnose.diagnose(_gusher(), BLOOMING, target_yield_grams=45.0, history=history)
     assert d["change"] == "dose_or_prep", d["headline"]
     assert any("Cameron" in e or "extract less" in e for e in d["evidence"])
 
     # One prior "finer" is still fine to repeat.
     d1 = diagnose.diagnose(_gusher(), BLOOMING, target_yield_grams=45.0,
-                           history=[{"diagnosis": {"change": "grind_finer"}}])
+                           history=[acted])
     assert d1["change"] == "grind_finer"
+
+
+def test_advice_nobody_acted_on_does_not_count_towards_the_guard():
+    """Every saved shot gets a verdict now; only ones with feedback were looked at."""
+    ignored = {"diagnosis": {"change": "grind_finer"}}
+    d = diagnose.diagnose(_gusher(), BLOOMING, target_yield_grams=45.0, history=[ignored] * 3)
+    assert d["change"] == "grind_finer", d["headline"]
+    for key, value in (("rating", 2), ("notes", "sour"), ("grindSetting", "12")):
+        d = diagnose.diagnose(_gusher(), BLOOMING, target_yield_grams=45.0,
+                              history=[{**ignored, key: value}, ignored, {**ignored, key: value}])
+        assert d["change"] == "dose_or_prep", key
+
+
+def test_for_shot_reads_only_earlier_shots_of_the_same_coffee():
+    import tempfile
+
+    from advisor import shots
+
+    data = pathlib.Path(tempfile.mkdtemp())
+    for cid, ts in (("a", "1"), ("a", "3"), ("b", "0"), (None, "0")):
+        shots.save_shot(data, cid, {"timestamp": ts})
+    seen, real = [], diagnose.diagnose
+    diagnose.diagnose = lambda shot, profile=None, **kw: seen.append(kw["history"]) or {}
+    try:
+        for cid in ("a", None, shots.UNASSIGNED):
+            diagnose.for_shot(data, {"timestamp": "2", "coffeeId": cid})
+    finally:
+        diagnose.diagnose = real
+    assert [[s["timestamp"] for s in h] for h in seen] == [["1"], [], []]
 
 
 def test_a_shot_with_no_weight_is_not_diagnosed():
@@ -199,13 +229,13 @@ def test_only_recipe_verdicts_get_pushable_parameters():
 
 
 def test_the_stored_verdict_keeps_its_pushable_parameters():
-    """web/cli persist the diagnosis onto the shot; dropping `suggested` there
-    silently removes the push button, which is how it broke the first time."""
-    import ast
-
-    for name in ("web.py", "cli.py"):
-        src = (ROOT / "src" / "advisor" / name).read_text()
-        assert '"suggested"' in src, f"{name} does not persist suggested"
+    """Dropping `suggested` from the saved part silently removes the push button,
+    which is how it broke the first time."""
+    result = diagnose.diagnose({**_on_target(), "notes": "sour", "targetTemperatureC": 93.0},
+                               BLOOMING, target_yield_grams=45.0)
+    kept = diagnose.stored(result)
+    assert kept["suggested"] == result["suggested"] and kept["evidence"] == result["evidence"]
+    assert "facts" not in kept
 
 
 # ── taste that the grinder cannot fix ───────────────────────────────────────────
@@ -299,6 +329,146 @@ def test_taste_words_are_whole_words_and_not_denied_ones():
     assert read("not bitter at first, then bitter") == {"bitter"}
     assert read("under-extracted") == read("underextracted") == {"sour"}
     assert read("thinner, some sourness") == {"thin", "sour"}
+
+
+# ── stepped profiles: the curve check ───────────────────────────────────────────
+
+STEPPED = {"phases": [{"type": "flow", "target": x} for x in (5.0, 1.0, 3.5)]}
+
+
+def _stepped(end_bar=7.0, at_ramp=5.0, pump=3.5, seconds=30, **extra):
+    """Fill to 8 s, soak to 20 s, then ramp. `at_ramp` grams are in the cup at 20 s."""
+    n = int(seconds * HZ)
+    t = [i / HZ for i in range(n)]
+    target_flow = [min(5.0, 0.4 + x) if x < 8 else 1.0 if x < 20 else 3.5 for x in t]
+    water, total = [], 0.0
+    for x, f in zip(t, target_flow):
+        total += (pump if x >= 20 else f) / HZ
+        water.append(round(total, 3))
+    weight = [max(0.0, at_ramp * (x - 6) / 14) if x < 20
+              else at_ramp + (36 - at_ramp) * (x - 20) / 10 for x in t]
+    pressure = [min(end_bar, 0.5 * x) for x in t]
+    trace = {"t": t, "pressure": pressure, "weight": weight, "water": water,
+             "flow": [pump if x >= 20 else f for x, f in zip(t, target_flow)],
+             "targetPressure": [9.0] * n, "targetFlow": target_flow}
+    return {"durationSeconds": seconds, "finalWeightGrams": max(weight), "trace": trace, **extra}
+
+
+def _judge(shot):
+    return diagnose.diagnose(shot, STEPPED, target_yield_grams=36.0)
+
+
+def _loose(**kw):
+    return _stepped(end_bar=3.0, at_ramp=22.0, **kw)
+
+
+def test_only_a_profile_with_different_rates_is_stepped():
+    assert diagnose.summarize(_on_target(), BLOOMING)["curve"] is None
+    assert diagnose.summarize(_stepped(), None)["curve"] is None
+    assert diagnose.summarize(_stepped(), STEPPED)["curve"]["verdict"] == "leave"
+
+
+def test_a_tracked_stepped_shot_is_not_called_choked():
+    d = _judge(_stepped())
+    assert d["facts"]["avgFlowGs"] < 3.5 * diagnose.FLOW_UNDERSHOOT   # the old trap
+    assert d["change"] is None and d["headline"].startswith("Leave the grind"), d
+    assert d["confidence"] == "low"
+    said = " ".join(d["evidence"])
+    assert "choked" not in said and "commands" not in said
+
+
+def test_a_loose_curve_says_finer_and_a_pinned_one_coarser():
+    assert _judge(_loose())["change"] == "grind_finer"
+    d = _judge(_stepped(end_bar=9.0, pump=1.5))
+    assert d["change"] == "grind_coarser", d["headline"]
+    # Choked needs no ramp: it can end before the ramp is 3 s old.
+    assert _judge(_stepped(end_bar=9.0, pump=1.5, seconds=22))["change"] == "grind_coarser"
+
+
+def test_a_shot_stopped_in_or_just_past_the_soak_is_not_called_choked():
+    soak = _stepped(end_bar=4.0, seconds=18)
+    soak["trace"]["targetPressure"] = [4.0] * len(soak["trace"]["t"])
+    for shot in (soak, _stepped(end_bar=9.0, seconds=20.4)):
+        assert _judge(shot)["facts"]["curve"]["verdict"] == "unknown"
+        del shot["trace"]["flow"]
+        said = _judge(shot)["facts"]["curve"]
+        assert said["verdict"] == "unknown" and "choke" not in said["evidence"][0], said
+
+
+def test_a_typed_yield_below_the_scale_does_not_inflate_the_cup_share():
+    shot = _stepped(end_bar=3.0, at_ramp=15.0, yieldGrams=20.0)
+    curve = diagnose.summarize(shot, STEPPED)["curve"]
+    assert curve["verdict"] == "leave" and curve["cupShareAtRamp"] <= 0.5, curve
+
+
+def test_another_verdict_still_breaks_the_finer_streak_without_feedback():
+    acted = {"grindSetting": "12", "diagnosis": {"change": "grind_finer"}}
+    d = diagnose.diagnose(_gusher(), BLOOMING, target_yield_grams=45.0,
+                          history=[acted, {"diagnosis": {"change": "grind_coarser"}}, acted])
+    assert d["change"] == "grind_finer", d["headline"]
+
+
+def test_one_finer_signal_is_not_enough():
+    assert _judge(_stepped(end_bar=3.0))["change"] is None
+    assert _judge(_stepped(at_ramp=22.0))["change"] is None
+
+
+def test_an_unreadable_curve_says_so_and_claims_nothing():
+    shot = _loose()
+    del shot["trace"]["water"]
+    d = _judge(shot)
+    assert d["change"] is None and d["headline"].startswith("Can't judge"), d
+    assert "compared" in " ".join(d["evidence"])
+    assert _judge(_loose(seconds=22))["facts"]["curve"]["verdict"] == "unknown"
+    for note in ("sour", "bitter", "thin", "flat"):
+        said = _judge({**shot, "notes": note})
+        text = said["headline"] + " ".join(said["evidence"])
+        assert "Timing is good" not in text and "sensible flow" not in text, text
+    assert _judge({**shot, "notes": "sour"})["change"] == "recipe_hotter"
+    # Far short of the yield after 25 s is slow whatever the curve says.
+    assert _judge({**shot, "yieldGrams": 20.0})["change"] == "grind_coarser"
+
+
+def test_a_fill_easing_in_is_not_the_start_of_the_ramp():
+    shot = _stepped(end_bar=6.0, seconds=14)
+    n = len(shot["trace"]["t"])
+    shot["trace"]["targetFlow"] = [0.4 + 4.3 * i / (n - 1) for i in range(n)]
+    shot["trace"]["weight"] = [0.6 + 0.2 * t for t in shot["trace"]["t"]]
+    assert _judge(shot)["facts"]["curve"]["verdict"] == "unknown"
+
+
+def test_water_left_from_the_previous_shot_is_ignored():
+    shot = _loose()
+    shot["trace"]["water"][:10] = [500.0] * 10
+    assert _judge(shot)["facts"]["curve"] == _judge(_loose())["facts"]["curve"]
+
+
+def test_gaps_in_the_trace_do_not_raise():
+    shot = _loose()
+    for key in ("targetPressure", "targetFlow", "weight"):
+        shot["trace"][key][::3] = [None] * len(shot["trace"][key][::3])
+        shot["trace"][key][195:201] = [None] * 6
+    assert _judge(shot)["change"] == "grind_finer"
+
+
+def test_channeling_on_a_loose_curve_is_still_distribution():
+    shot = _loose()
+    for i in range(240, 250):
+        shot["trace"]["pressure"][i] -= 2.0
+    w = shot["trace"]["weight"]
+    for i in range(240, len(w)):
+        w[i] += 0.5 * min(i - 239, 10)
+    assert _judge(shot)["change"] == "distribution"
+
+
+def test_calibration_keeps_stepped_shots_out_of_the_flow_ratios():
+    from advisor import calibrate
+
+    facts = {"extractionSeconds": 24.0, "avgFlowGs": 2.0, "commandedFlowMlS": 3.5}
+    for curve, counted in ((None, 8), ({"verdict": "leave"}, 0)):
+        out = calibrate._diagnose_thresholds([{"rating": 5, "facts": {**facts, "curve": curve}}] * 8)
+        assert out["FLOW_FAST"]["shots"] == out["FLOW_UNDERSHOOT"]["shots"] == counted
+        assert out["FALLBACK_SLOW_SECONDS"]["shots"] == 8
 
 
 def _run():

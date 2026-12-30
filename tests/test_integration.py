@@ -224,6 +224,8 @@ def test_capture_records_a_simulated_shot():
     assert recs, "no shot was recorded from the simulated brew"
     s = recs[0]
     assert s["profileName"] == "Blooming espresso"
+    assert s["diagnosis"]["headline"] and s["diagnosis"]["evidence"]
+    assert w.snapshot()["lastShot"]["diagnosis"] == s["diagnosis"]
     assert s["peakPressureBar"] and s["peakPressureBar"] >= 8.0
     assert s["finalWeightGrams"] and s["finalWeightGrams"] >= 40
     assert s["trace"]["pressure"], "trace should carry the pressure curve"
@@ -360,6 +362,67 @@ def test_watcher_reports_why_it_cannot_connect():
     assert snap["lastError"], "offline with no reason is the bug this fixes"
 
 
+def test_a_failed_diagnosis_or_save_never_loses_the_shot():
+    import logging
+
+    from advisor import diagnose
+
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    w = capture.Watcher(data_dir, "127.0.0.1:9")
+    logged = []
+    handler = logging.Handler()
+    handler.emit = lambda record: logged.append(record.getMessage())
+    logging.getLogger("advisor").addHandler(handler)
+    real_for_shot, real_save = diagnose.for_shot, shots.save_shot
+
+    def boom(*a, **kw):
+        raise RuntimeError("boom")
+
+    try:
+        diagnose.for_shot = boom
+        w._unsaved.append(("bean", {"timestamp": "1"}))
+        w._save_pending()
+        (saved,) = shots.list_shots(data_dir)
+        assert "diagnosis" not in saved
+        assert any("diagnose" in m for m in logged), logged
+
+        # The disk is full once: the retry saves it, verdict and all.
+        diagnose.for_shot, shots.save_shot = real_for_shot, boom
+        w._unsaved.append(("bean", {"timestamp": "2"}))
+        w._save_pending()
+        shots.save_shot = real_save
+        w._save_pending()
+        newest = shots.list_shots(data_dir)[0]
+        assert newest["timestamp"] == "2" and newest["diagnosis"]["headline"]
+        assert len(shots.list_shots(data_dir)) == 2
+    finally:
+        diagnose.for_shot, shots.save_shot = real_for_shot, real_save
+        logging.getLogger("advisor").removeHandler(handler)
+
+
+def test_rating_a_shot_replaces_its_automatic_diagnosis():
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from advisor import web
+
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    shots.save_shot(data_dir, "bean", {"timestamp": "1", "diagnosis": {"headline": "old"}})
+    handler = type("H", (web._Handler,), {"data_dir": data_dir, "machine_host": "127.0.0.1:9"})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        r = httpx.post(f"http://127.0.0.1:{httpd.server_address[1]}/api/shots/rate",
+                       json={"timestamp": "1", "rating": 4})
+        assert r.status_code == 200, r.text
+        (saved,) = shots.list_shots(data_dir)
+        assert saved["diagnosis"]["headline"] == r.json()["diagnosis"]["headline"] != "old"
+        assert saved["diagnosis"]["evidence"] and "facts" not in saved["diagnosis"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def _card_shot(shot_id, when, pour_to=37.0, seconds=30):
     """A memory-card shot: integers scaled by ten, opening on an un-tared cup."""
     n = seconds * 2
@@ -404,6 +467,7 @@ def test_the_memory_card_fills_in_only_what_live_capture_missed():
     assert got["machineShotId"] == 4 and got["durationSeconds"] == 30.0
     assert got["finalWeightGrams"] == 37.0 and got["peakPressureBar"] == 9.0
     assert got["targetTemperatureC"] == 93.0 and got["trace"]["t"][-1] == 29.5
+    assert got["diagnosis"]["headline"]
 
     # Running it again finds nothing new.
     assert card.save_new(data_dir, card.scan(host, data_dir)) == 0

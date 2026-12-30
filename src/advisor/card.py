@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from advisor import capture, clock, pour, shots
+from advisor import capture, clock, diagnose, pour, shots
 
 SOURCE = "memoryCard"
 TIMEOUT_S = 10.0
@@ -171,5 +171,6 @@ def save_new(data_dir: pathlib.Path, found: list[dict[str, Any]]) -> int:
     know which bean was in the basket, and a guess would teach the wrong coffee."""
     new = [f["shot"] for f in reversed(found) if f["status"] == "new"]
     for shot in new:
+        diagnose.attach(data_dir, shot, None)
         shots.save_shot(data_dir, None, shot)
     return len(new)

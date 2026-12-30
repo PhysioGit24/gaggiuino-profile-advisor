@@ -170,7 +170,9 @@ def _diagnose_thresholds(rows: list[dict[str, Any]]) -> dict[str, Any]:
              if r["facts"].get("extractionSeconds")]
     ratios = [r["facts"]["avgFlowGs"] / r["facts"]["commandedFlowMlS"]
               for r in good
-              if r["facts"].get("avgFlowGs") and r["facts"].get("commandedFlowMlS")]
+              if r["facts"].get("avgFlowGs") and r["facts"].get("commandedFlowMlS")
+              # stepped profiles: the average includes the soak
+              and not r["facts"].get("curve")]
 
     out: dict[str, Any] = {}
 

@@ -35,7 +35,7 @@ from typing import Any
 
 import httpx
 
-from advisor import clock, pour, shots, wsproto
+from advisor import clock, diagnose, pour, shots, wsproto
 
 log = logging.getLogger(__name__)
 
@@ -1059,6 +1059,8 @@ class Watcher:
         """
         waiting, self._unsaved = self._unsaved, []
         for coffee_id, shot in waiting:
+            if "diagnosis" not in shot:
+                diagnose.attach(self.data_dir, shot, coffee_id)
             try:
                 cid = shots.save_shot(self.data_dir, coffee_id, shot)
             except Exception as exc:

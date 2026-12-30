@@ -44,10 +44,18 @@ machine write is safe-by-default (dry run, bounds-checked, confirmed).
 
 ### 3.0 Shot diagnosis (`diagnose.py`) — Phase 2
 Input: a captured shot plus the profile it ran on. Output: **one** primary change with
-its evidence, and an optional secondary.
+its evidence, and an optional secondary. It runs on every shot as it is saved
+(live capture and card import), and again when you add a rating, note or grind.
 
-- Flow is reconstructed as `dW/dt` from predictive weight — this firmware sends no
-  flow field — and compared against the ml/s the profile commands.
+- Flow into the cup is reconstructed as `dW/dt` from the weight, and compared
+  against the ml/s the profile commands.
+- **Stepped profiles are judged from the final ramp instead** (after the last bloom,
+  more than one distinct flow/pressure phase, ending on flow). Coarser: pressure on
+  its limit and the pump under 0.6 x its command, with the recorded target flow
+  above half that command for the whole last second (so not still soaking). Finer: pressure under half the
+  limit *and* half the yield already in the cup when the ramp began. Can't tell:
+  water, targets or the ramp missing, or the ramp under 3 s. Otherwise leave it.
+  The finer limits come from a handful of unrated shots.
 - Fast/slow is judged on that flow, not on elapsed time: a profile's phase durations
   are ceilings, not expectations.
 - Channeling (a flow spike with a simultaneous pressure sag) **never** yields a grind
@@ -67,7 +75,8 @@ its evidence, and an optional secondary.
 - **Blends qualify the channeling verdict.** Beans of differing density cannot be
   evenly extracted by any one profile, so sour-and-bitter on a blend may be
   intrinsic rather than a prep error, and the verdict says so.
-- After two consecutive "finer" verdicts it stops advising finer (Cameron et al. 2020:
+- After two consecutive "finer" verdicts you acted on (the shot has a rating, note
+  or grind setting) it stops advising finer (Cameron et al. 2020:
   past the yield peak, finer extracts *less*).
 - Shots carry optional `rating` (1–5), `notes`, `grindSetting` and the stored
   `diagnosis`. A shot rated ≤ 2 is skipped by the Stage-0 history fast path.

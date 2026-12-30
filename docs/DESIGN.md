@@ -113,7 +113,7 @@ flowchart TD
 | `engine.py` | Pure recommendation logic: coffee → recommendation. | I/O to the machine; user interaction. |
 | `machine.py` | All machine **writes** (import/select/delete) + bounds gate. | Deciding *what* to push. |
 | `capture.py` | Detecting and assembling a shot from live telemetry. | Interpreting the shot (that's `diagnose.py`). |
-| `diagnose.py` | Reading a finished shot into one next change. | Capturing it, or storing the verdict. |
+| `diagnose.py` | Reading a finished shot into one next change. | Capturing or writing it (callers save what `stored()` returns). |
 | `generate.py` | Building a profile from a brew intent, and self-checking it. | Pushing it, or deciding it beats the library's. |
 | `preview.py` | The curve a profile commands, and the library graded against one bean. | Predicting the shot. |
 | `taste.py` | Turning a *difference* in shape into a claim about flavour. | Absolute claims about a cup. |
@@ -228,7 +228,8 @@ sequenceDiagram
         W->>W: _normalize_sample (candidate keys + keep raw)
         W->>W: state machine (§5)
     end
-    W->>S: save_shot(coffeeId | _unassigned, trace + summary)
+    W->>W: diagnose.attach (a failure is logged, never blocks the save)
+    W->>S: save_shot(coffeeId | _unassigned, trace + summary + diagnosis)
     Note over S: feeds engine Stage 0 next time
 ```
 
@@ -508,6 +509,14 @@ cadence was chosen at the top of the loop from stale state, so the iteration tha
 started a shot still waited a full idle second, putting a 1 s hole exactly where
 the pressure ramp lives. Each shot now records the rate it actually achieved
 (`sampleRateHz`), because the ESP32's real ceiling is still unmeasured.
+
+**9.9a A stepped profile is judged by its final ramp.** Average flow includes the
+soak, so against the ramp's commanded rate a good shot reads as choked.
+`diagnose.curve_check` asks how the puck resisted at the end instead, and says
+"can't tell" when it can't read that, never falling back on the average. Those
+shots are also left out of calibration's flow ratios. The check runs as each shot
+is saved, so the Cameron guard counts only shots with feedback: a verdict nobody
+acted on isn't a tried grind change.
 
 **9.10 Diagnosis names one change.** Dialling in is sequential: change three
 things at once and the next shot can't say which mattered. Two guards are
