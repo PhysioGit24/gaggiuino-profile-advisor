@@ -154,6 +154,79 @@ def _previous_summary(shot: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+def _settings_of(shot: dict[str, Any]) -> dict[str, Any]:
+    """What a shot was pulled with. None where it was never recorded."""
+    saved = shot.get("settings") or {}
+    return {"grindSetting": shot.get("grindSetting"),
+            "temperatureC": shot.get("targetTemperatureC"),
+            "doseGrams": saved.get("doseGrams"),
+            "targetYieldGrams": saved.get("targetYieldGrams"),
+            "profileKey": saved.get("profileKey")}
+
+
+_COMPARED = (("grind", "grindSetting"), ("temperature", "temperatureC"), ("dose", "doseGrams"),
+             ("targetYield", "targetYieldGrams"), ("profile", "profileKey"))
+
+
+def changed(shot: dict[str, Any], previous: dict[str, Any]) -> dict[str, list]:
+    """What differs between two shots. A value missing on either side is
+    unknown, not unchanged."""
+    def comparable(what, value):
+        if what != "profile":        # a hex key can look like a number
+            try:
+                return float(value)  # 12, "12" and "12.0" are one grind
+            except (TypeError, ValueError):
+                pass
+        return None if value is None else str(value).strip() or None
+
+    out: dict[str, list] = {"changed": [], "unknown": []}
+    old, new = _settings_of(previous), _settings_of(shot)
+    for what, key in _COMPARED:
+        a, b = comparable(what, old[key]), comparable(what, new[key])
+        if a is None or b is None:
+            out["unknown"].append(what)
+        elif a != b:
+            out["changed"].append({"what": what, "from": old[key], "to": new[key]})
+    return out
+
+
+def comparisons(records: list[dict[str, Any]], roast_of) -> tuple[list, dict[str, int]]:
+    """The answered shots paired with what they were compared to, and counts.
+
+    Only shots with recorded `settings` count. `roast_of(coffee_id)` gives the
+    bean's roast level. No curves.
+    """
+    def side(shot):
+        return {"timestamp": shot.get("timestamp"), "profileName": shot.get("profileName"),
+                **_settings_of(shot), "grindSource": shot.get("grindSource"),
+                "durationSeconds": shot.get("durationSeconds"),
+                "yieldGrams": shot.get("yieldGrams") or shot.get("finalWeightGrams") or None,
+                "peakPressureBar": shot.get("peakPressureBar"),
+                "rating": shot.get("rating"), "anomalies": shot.get("anomalies") or []}
+
+    by_time = {(s.get("coffeeId"), s.get("timestamp")): s for s in records}
+    pairs, could, answered = [], 0, 0
+    for shot in sorted(records, key=lambda s: s.get("timestamp") or ""):
+        if not shot.get("settings"):
+            continue
+        if not shot.get("verdict"):
+            could += previous_shot(records, shot) is not None
+            continue
+        could, answered = could + 1, answered + 1
+        cid = shot.get("coffeeId")
+        previous = by_time.get((cid, shot.get("comparedTo")))
+        if previous is None:        # deleted or moved since: nothing to compare
+            continue
+        diff = changed(shot, previous)
+        usable = bool(diff["changed"]) and "grind" not in diff["unknown"]
+        pairs.append({"beanId": cid, "roastLevel": roast_of(cid), "verdict": shot["verdict"],
+                      "usable": usable, "shot": side(shot), "comparedTo": side(previous),
+                      **diff})
+    usable = [p for p in pairs if p["usable"]]
+    return pairs, {"couldBeAnswered": could, "answered": answered, "usable": len(usable),
+                   "beansCovered": len({p["beanId"] for p in usable})}
+
+
 def assign_shot(data_dir: pathlib.Path, timestamp: str, to_coffee_id: str) -> bool:
     """Move a shot (matched by timestamp) out of _unassigned onto a real coffee."""
     if not timestamp or not to_coffee_id:

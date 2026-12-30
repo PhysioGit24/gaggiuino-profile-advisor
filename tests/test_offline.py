@@ -896,6 +896,91 @@ def test_recent_summaries_carry_the_answer_and_the_shot_before():
     assert previous["yieldGrams"] == 34.5 and previous["grindChangeAdvised"] is False
 
 
+def _set(grind="12", temp=93.0, dose=18.0, target=36.0, key="abc", **kw):
+    return {"grindSetting": grind, "targetTemperatureC": temp,
+            "settings": {"doseGrams": dose, "targetYieldGrams": target, "profileKey": key}, **kw}
+
+
+def test_changed_lists_differences_and_keeps_unknown_apart():
+    assert shots.changed(_set(), _set(grind="12.0")) == {"changed": [], "unknown": []}
+    assert shots.changed(_set(grind=12), _set()) == {"changed": [], "unknown": []}
+    got = shots.changed(_set(grind="11", key="123e4"), _set(dose=None, key="1230000"))
+    assert got == {"changed": [{"what": "grind", "from": "12", "to": "11"},
+                               {"what": "profile", "from": "1230000", "to": "123e4"}],
+                   "unknown": ["dose"]}
+    assert shots.changed(_set(), _set(grind=None))["unknown"] == ["grind"]
+    assert shots.changed({}, {}) == {"changed": [], "unknown": [
+        "grind", "temperature", "dose", "targetYield", "profile"]}
+
+
+def _export(d, *extra):
+    import contextlib
+    import io
+
+    import httpx
+
+    from advisor import cli
+
+    def refuse(*a, **kw):
+        raise AssertionError("the export talked to the machine")
+
+    out, argv, send = io.StringIO(), sys.argv, httpx.Client.send
+    sys.argv = ["recommend", "export-verdicts", "--data-dir", str(d), *extra]
+    httpx.Client.send = refuse
+    try:
+        with contextlib.redirect_stdout(out):
+            cli.main()
+    finally:
+        sys.argv, httpx.Client.send = argv, send
+    return out.getvalue()
+
+
+def test_export_counts_a_mixed_log():
+    d = pathlib.Path(tempfile.mkdtemp())
+    store.save_coffee(d, {"name": "one", "roastLevel": "light"})
+    at = lambda day: f"2026-09-{day:02d}T10:00:00+03:00"
+    answer = lambda day, **kw: {"timestamp": at(day), "verdict": "better",
+                                "comparedTo": at(day - 1), **kw}
+    for cid, shot in (
+        ("one", _set(timestamp=at(1))),
+        ("one", _set(grind="11", **answer(2), trace={"t": [0]})),     # usable
+        ("one", _set(grind="11", **answer(3))),                       # nothing changed
+        ("one", _set(grind=None, temp=94.0, **answer(4))),            # grind unknown
+        ("one", _set(timestamp=at(5))),                               # not answered
+        ("one", _set(**{**answer(6), "comparedTo": at(20)})),         # compared shot gone
+        ("one", {"grindSetting": "9", **answer(7)}),                  # no settings
+        ("two", _set(timestamp=at(1))),                               # first of its bean
+        (None, _set(timestamp=at(9))),
+    ):
+        shots.save_shot(d, cid, shot)
+    said = _export(d)
+    for line in ("could be answered: 5", "answered: 4", "usable: 1", "beans covered: 1"):
+        assert line in said, said
+    doc = json.loads((d / "state" / "verdicts.json").read_text())
+    assert [p["usable"] for p in doc["pairs"]] == [True, False, False]
+    pair = doc["pairs"][0]
+    assert (pair["beanId"], pair["roastLevel"], pair["verdict"]) == ("one", "light", "better")
+    assert pair["shot"]["grindSetting"] == "11" and pair["comparedTo"]["grindSetting"] == "12"
+    assert pair["changed"] == [{"what": "grind", "from": "12", "to": "11"}]
+    assert "trace" not in json.dumps(doc)
+
+
+def test_export_of_an_empty_log_and_a_bad_path():
+    d = pathlib.Path(tempfile.mkdtemp())
+    out = d / "here.json"
+    said = _export(d, "--out", str(out))
+    assert "could be answered: 0" in said and "beans covered: 0" in said
+    assert json.loads(out.read_text())["pairs"] == []
+    for bad in (d / "missing" / "x.json", d):
+        try:
+            _export(d, "--out", str(bad))
+        except SystemExit as exc:
+            assert "Can't write" in str(exc.code), exc.code
+        else:
+            raise AssertionError(f"wrote to {bad}")
+    assert not (d / "missing").exists()
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

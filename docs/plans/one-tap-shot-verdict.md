@@ -165,16 +165,16 @@ File: `web.py`
 ### 6. Export the comparisons
 Files: `shots.py`, `cli.py`, `tests/test_offline.py`
 
-- [ ] `shots.changed(shot, previous)` returns `{"changed": [{"what", "from", "to"}],
+- [x] `shots.changed(shot, previous)` returns `{"changed": [{"what", "from", "to"}],
   "unknown": [...]}` for grind, temperature, dose, target yield and profile. A value
   missing on either side is unknown, not unchanged.
-- [ ] `recommend export-verdicts [--out FILE]` writes JSON, by default to
+- [x] `recommend export-verdicts [--out FILE]` writes JSON, by default to
   `data/state/verdicts.json` (git-ignored). Each pair: bean id, roast level, both shots'
   settings and results, the verdict, the output of `changed`. No curves.
-- [ ] It prints four counts: could be answered, answered, usable, beans covered. Only
+- [x] It prints four counts: could be answered, answered, usable, beans covered. Only
   shots with `settings` count. Usable: answered, grind known on both sides, and at least
   one known change.
-- [ ] Tests: a missing grind is unknown; counts are right on a mixed log and an empty
+- [x] Tests: a missing grind is unknown; counts are right on a mixed log and an empty
   one; the command sends nothing to the machine.
 
 ### 7. Update the docs
