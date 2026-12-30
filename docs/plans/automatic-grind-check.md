@@ -96,7 +96,7 @@ They replace the copies in `web._handle_shot_rate` and `cli`'s diagnose command.
 ### 4. Docs and PR
 
 - [x] Update the `diagnose.py` docstring, `docs/SPEC.md` 3.0 and `docs/DESIGN.md`.
-- [ ] Code review, fix findings, open the PR.
+- [x] Code review, fix findings, open the PR.
 
 After merge: pull main in the live checkout and restart the service. The live app
 is also behind main, so that restart brings in the December fixes too.
