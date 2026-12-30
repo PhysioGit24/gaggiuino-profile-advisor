@@ -995,7 +995,7 @@ class Watcher:
             if profile:
                 key = machine.structural_key(profile).encode("utf-8")
                 out["profileKey"] = hashlib.sha256(key).hexdigest()[:12]
-                out["targetYieldGrams"] = profile.get("targetWeightGrams")
+                out["targetYieldGrams"] = profile.get("targetWeightGrams") or None
                 raw = machine.load_raw_profile(self.data_dir, source, name) or {}
                 out["doseGrams"] = (raw.get("recipe") or {}).get("coffeeIn") or None
         except Exception:

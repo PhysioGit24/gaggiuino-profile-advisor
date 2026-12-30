@@ -279,6 +279,14 @@ def test_settings_are_unknown_rather_than_guessed():
     assert _finished_shot(pathlib.Path(tempfile.mkdtemp()), "Never synced")["settings"] == nothing
 
 
+def test_a_target_yield_of_zero_is_none_set():
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    raw = json.loads(BLOOMING_RAW.read_text())
+    profile = {**sync.normalize_profile(raw, "community"), "targetWeightGrams": 0}
+    machine._save_both(data_dir, "community", raw["name"], profile, raw)
+    assert _finished_shot(data_dir, raw["name"])["settings"]["targetYieldGrams"] is None
+
+
 def test_the_profile_key_ignores_dose_and_yield_and_survives_truncation():
     raw = json.loads(BLOOMING_RAW.read_text())
     keys = []
