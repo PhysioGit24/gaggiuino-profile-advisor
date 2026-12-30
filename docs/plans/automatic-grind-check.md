@@ -28,7 +28,8 @@ that last target. Single-rate and pressure-ending profiles keep today's rules.
 - `end`: last sample where `water` rose by more than 0.05 ml. Never use the
   column's maximum: it can open with the previous shot's total.
 - `ramp start`: last sample before `end`, after first drop, with
-  `targetFlow <= commanded / 2`.
+  `targetFlow <= commanded / 2`. It only counts if `targetFlow` was above that at
+  an earlier sample: fills ease up from near zero.
 - `limit`: `targetPressure` at `end`. In a flow phase it is a cap, not a goal.
 - **Coarser:** pressure at `end` >= limit - 0.5 bar and mean pump flow over the
   last second < 0.6 x commanded. Doesn't need a ramp start.

@@ -310,7 +310,7 @@ def _stepped(end_bar=7.0, at_ramp=5.0, pump=3.5, seconds=30, **extra):
     """Fill to 8 s, soak to 20 s, then ramp. `at_ramp` grams are in the cup at 20 s."""
     n = int(seconds * HZ)
     t = [i / HZ for i in range(n)]
-    target_flow = [5.0 if x < 8 else 1.0 if x < 20 else 3.5 for x in t]
+    target_flow = [min(5.0, 0.4 + x) if x < 8 else 1.0 if x < 20 else 3.5 for x in t]
     water, total = [], 0.0
     for x, f in zip(t, target_flow):
         total += (pump if x >= 20 else f) / HZ
@@ -374,6 +374,14 @@ def test_an_unreadable_curve_says_so_and_claims_nothing():
     assert _judge({**shot, "notes": "sour"})["change"] == "recipe_hotter"
     # Far short of the yield after 25 s is slow whatever the curve says.
     assert _judge({**shot, "yieldGrams": 20.0})["change"] == "grind_coarser"
+
+
+def test_a_fill_easing_in_is_not_the_start_of_the_ramp():
+    shot = _stepped(end_bar=6.0, seconds=14)
+    n = len(shot["trace"]["t"])
+    shot["trace"]["targetFlow"] = [0.4 + 4.3 * i / (n - 1) for i in range(n)]
+    shot["trace"]["weight"] = [0.6 + 0.2 * t for t in shot["trace"]["t"]]
+    assert _judge(shot)["facts"]["curve"]["verdict"] == "unknown"
 
 
 def test_water_left_from_the_previous_shot_is_ignored():

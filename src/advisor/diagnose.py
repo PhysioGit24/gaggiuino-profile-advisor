@@ -286,6 +286,9 @@ def curve_check(trace: dict[str, Any], profile: dict[str, Any] | None,
     ramp = None if drop is None else next(
         (i for i in range(end - 1, drop - 1, -1)
          if target_flow[i] is not None and target_flow[i] <= commanded / 2), None)
+    # Fills ease up from near zero, so a low target is only a soak if it was higher before.
+    if ramp is not None and not any(v > commanded / 2 for v in _nums(target_flow[:ramp])):
+        ramp = None
     if ramp is None or not yield_g:
         return verdict("unknown", "The final ramp couldn't be found in this shot.")
     if t[end] - t[ramp] < MIN_RAMP_SECONDS:
