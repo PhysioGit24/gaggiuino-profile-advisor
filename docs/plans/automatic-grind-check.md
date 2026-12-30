@@ -84,16 +84,16 @@ They replace the copies in `web._handle_shot_rate` and `cli`'s diagnose command.
 
 ### 3. Show it (`web.py`)
 
-- [ ] The newest shot's card opens its curve by itself. Older shots keep the
+- [x] The newest shot's card opens its curve by itself. Older shots keep the
   button. The 2-second refresh must not refetch or close it.
-- [ ] Label dashed pressure "target / limit bar".
-- [ ] Rename the "Diagnose" button "Save & update", since the verdict is already there.
-- [ ] Check in a browser against `tests/mock_gaggiuino.py`: pull a simulated shot and
+- [x] Label dashed pressure "target / limit bar".
+- [x] Rename the "Diagnose" button "Save & update", since the verdict is already there.
+- [x] Check in a browser against `tests/mock_gaggiuino.py`: pull a simulated shot and
   see verdict and both curves with no click. Commit.
 
 ### 4. Docs and PR
 
-- [ ] Update the `diagnose.py` docstring, `docs/SPEC.md` 3.0 and `docs/DESIGN.md`.
+- [x] Update the `diagnose.py` docstring, `docs/SPEC.md` 3.0 and `docs/DESIGN.md`.
 - [ ] Code review, fix findings, open the PR.
 
 After merge: pull main in the live checkout and restart the service. The live app

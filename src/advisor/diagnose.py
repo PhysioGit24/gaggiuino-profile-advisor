@@ -7,11 +7,17 @@ a separate project that would *consume* this history, not live here.
 
 Two constraints shape everything below.
 
-**There is no flow sensor.** Firmware 15a737d reports pressure, temperature and
-weight only, while every heuristic in docs/domain-knowledge.md is written in
-terms of flow. But predictive weight is itself the firmware's estimate derived
-from pump flow, so `dW/dt` reconstructs the flow curve in g/s — directly
-comparable to the ml/s a profile commands, since 1 ml of water ≈ 1 g.
+**Flow into the cup is not measured.** The heuristics in
+docs/domain-knowledge.md are written in terms of flow, so `dW/dt` of the weight
+reconstructs it in g/s, comparable to the ml/s a profile commands. The `/ws`
+feed adds what the pump did (flow, water pumped) and what it was asked to do
+(target pressure and flow).
+
+**A stepped profile can't be judged by average flow.** One that changes rate
+after its bloom (fill, soak, ramp) averages well under its last target on a
+good shot, so `curve_check` judges it from the final ramp instead: the pressure
+reached, the pump's flow against its command, and how much was already in the
+cup. When that can't be read it says so rather than falling back on the average.
 
 **A curve cannot taste anything.** Pressure and weight say how a shot *flowed*,
 never how it *tasted*, and the two diverge exactly where it matters: a slow shot

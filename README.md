@@ -201,9 +201,9 @@ After a shot, rate it in the Brewing card (or from the CLI) and the tool says wh
 to change next — **one thing at a time**, because changing three at once makes the
 next shot undiagnosable.
 
-The newest shot sits at the top with its controls open until you've diagnosed it
-and decided whether to push the change. Press the push button, or **"Not this
-time"**, and it collapses into a one-liner in the list below — so the top of the
+Every shot gets a verdict as it is saved, and the newest one sits at the top with
+its curve open. Add a rating, a note or your grind and press **"Save & update"** to
+refine it. Press the push button, **"Not this time"** or **"Got it"**, and it collapses into a one-liner in the list below — so the top of the
 page is only ever the shot still waiting on a decision. "Reopen this one" brings
 it back.
 
