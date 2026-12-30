@@ -48,17 +48,17 @@ Files: `diagnose.py`, `calibrate.py`, `tests/test_diagnose.py`, `tests/test_offl
 The fast limit is compared with the time since the first drop, not the length of the
 shot, so a normal 27 s shot is called fast.
 
-- [ ] `_is_fast`: compare `FALLBACK_FAST_SECONDS` with `facts["durationSeconds"]`.
+- [x] `_is_fast`: compare `FALLBACK_FAST_SECONDS` with `facts["durationSeconds"]`.
   Leave `_is_slow` and `_clock` alone. Docstring: a shot that soaks 14 s and then
   gushes for 10 s is no longer called fast; missing that one beats wrong advice on a
   normal shot.
-- [ ] `calibrate._diagnose_thresholds`: compute the fast limit from total durations
+- [x] `calibrate._diagnose_thresholds`: compute the fast limit from total durations
   too (the slow one stays on extraction time), and fix the "extracted in" wording for it.
-- [ ] `diagnose()`, just before the fast/slow check: rating 4 or 5 and notes with none
+- [x] `diagnose()`, just before the fast/slow check: rating 4 or 5 and notes with none
   of sour, bitter, astringent, thin, flat returns no change, "You liked this one, so
   keep everything where it is." Flagged, no-weight, stale and channeling checks still
   come first.
-- [ ] Tests, on Londinium with 40 g out:
+- [x] Tests, on Londinium with 40 g out:
 
 | Shot | Expected |
 |---|---|

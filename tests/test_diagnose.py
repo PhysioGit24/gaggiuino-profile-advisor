@@ -471,6 +471,42 @@ def test_calibration_keeps_stepped_shots_out_of_the_flow_ratios():
         assert out["FALLBACK_SLOW_SECONDS"]["shots"] == 8
 
 
+# ── shots you liked, and how long "fast" is ─────────────────────────────────────
+
+LONDINIUM = json.loads((ROOT / "data" / "profiles" / "community" / "Londinium.json").read_text())
+
+
+def _londinium(seconds, first_drop, **extra):
+    """40 g out, first drop at `first_drop` s."""
+    pts = [(min(9.0, 2.0 * i / HZ),
+            40.0 * max(0.0, i / HZ - first_drop + 0.5) / (seconds - first_drop + 0.5))
+           for i in range(int(seconds * HZ) + 1)]
+    return diagnose.diagnose(_shot(pts, **extra), LONDINIUM)
+
+
+def test_a_normal_length_shot_is_not_called_fast():
+    d = _londinium(27, 8)
+    assert d["change"] is None, d["headline"]
+
+
+def test_a_short_shot_still_says_finer():
+    assert _londinium(17, 3)["change"] == "grind_finer"
+
+
+def test_a_shot_you_liked_is_left_alone():
+    for shot in (_londinium(27, 8, rating=5, notes="sweet and balanced"),
+                 _londinium(17, 3, rating=5, notes="sweet"),
+                 _londinium(17, 3, rating=4),
+                 _judge(_loose(rating=5, notes="sweet"))):
+        assert shot["change"] is None, shot["headline"]
+        assert shot["headline"] == "You liked this one, so keep everything where it is."
+
+
+def test_a_complaint_outranks_the_rating():
+    d = _londinium(26, 8, rating=5, notes="sour")
+    assert d["change"] == "recipe_hotter", d["headline"]
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

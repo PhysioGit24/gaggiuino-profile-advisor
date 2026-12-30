@@ -847,6 +847,16 @@ def test_a_fix_for_one_bean_leaves_the_recommendation_alone():
         assert name not in fix, f"applyFix must hand openPush its own bean, not touch {name}"
 
 
+def test_the_fast_limit_is_calibrated_on_whole_shot_length():
+    from advisor import calibrate
+
+    facts = {"durationSeconds": 30.0, "extractionSeconds": 20.0}
+    out = calibrate._diagnose_thresholds([{"rating": 5, "facts": facts}] * 8)
+    assert out["FALLBACK_FAST_SECONDS"]["value"] == 25.5
+    assert "ran 30-30s from start to stop" in out["FALLBACK_FAST_SECONDS"]["observed"]
+    assert "extracted in 20-20s" in out["FALLBACK_SLOW_SECONDS"]["observed"]
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
