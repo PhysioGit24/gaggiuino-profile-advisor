@@ -485,10 +485,6 @@ def _run():
     return failed == 0
 
 
-if __name__ == "__main__":
-    sys.exit(0 if _run() else 1)
-
-
 def test_a_preinfusion_fill_is_not_the_commanded_extraction_flow():
     """The first real shot this tool ever measured was judged "it choked" because
     the profile opens with a 9 ml/s fill, blooms, and then runs the whole
@@ -533,3 +529,7 @@ def test_timing_is_judged_on_the_extraction_not_the_bloom():
 
     # Nothing ever dripped: fall back to the total, which is its own answer.
     assert diagnose._clock({"extractionSeconds": None, "durationSeconds": 46.0}) == 46.0
+
+
+if __name__ == "__main__":
+    sys.exit(0 if _run() else 1)

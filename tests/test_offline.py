@@ -861,10 +861,6 @@ def _run():
     return failed == 0
 
 
-if __name__ == "__main__":
-    sys.exit(0 if _run() else 1)
-
-
 # ── the clock ───────────────────────────────────────────────────────────────
 
 
@@ -1813,3 +1809,7 @@ def test_the_screen_says_these_are_directions_not_promises():
     assert "difference from the one above" in web._PAGE
     assert "grind moves the cup further" in web._PAGE
     assert 'id="simRef"' in web._PAGE, "you must be able to change what you compare against"
+
+
+if __name__ == "__main__":
+    sys.exit(0 if _run() else 1)

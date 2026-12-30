@@ -39,7 +39,7 @@ for shots recorded before this.
 ## Tasks
 
 ### 0. Make each test file runnable on its own
-- [ ] Move the `__main__` block to the end of `test_offline.py`, `test_engine.py` and
+- [x] Move the `__main__` block to the end of `test_offline.py`, `test_engine.py` and
   `test_diagnose.py`; tests written below it are skipped when the file runs directly.
 
 ### 1. Stop advising changes to a good shot

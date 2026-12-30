@@ -447,10 +447,6 @@ def _run():
     return failed == 0
 
 
-if __name__ == "__main__":
-    sys.exit(0 if _run() else 1)
-
-
 # ── your overrides ──────────────────────────────────────────────────────────────
 #
 # The engine works out a temperature and a ratio; these let you disagree. The
@@ -606,3 +602,7 @@ def test_the_push_modal_lets_you_change_the_numbers():
         assert marker in web._PAGE, marker
     # The preview is re-run when a number changes, so what's shown is what's sent.
     assert "refreshPushPreview()" in web._PAGE
+
+
+if __name__ == "__main__":
+    sys.exit(0 if _run() else 1)
