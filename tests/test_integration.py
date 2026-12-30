@@ -19,7 +19,7 @@ import httpx  # noqa: E402
 import mock_gaggiuino  # noqa: E402
 from datetime import timedelta  # noqa: E402
 
-from advisor import capture, clock, machine, shots  # noqa: E402
+from advisor import capture, clock, machine, shots, sync  # noqa: E402
 
 ROOT = HERE.parent
 BLOOMING_RAW = ROOT / "data" / "profiles" / "_raw" / "community" / "Blooming_espresso.json"
@@ -233,6 +233,79 @@ def test_capture_records_a_simulated_shot():
     # This firmware sends no flow field, so the column is present but empty —
     # a missing metric, not a broken sensor.
     assert all(v is None for v in s["trace"]["flow"]), "firmware 15a737d reports no flow"
+
+
+def test_a_shot_after_a_push_records_the_pushed_dose_and_yield():
+    httpd, host = mock_gaggiuino.start_in_thread()
+    # The mock's status always names this profile, so the push has to keep the name.
+    httpd.state.profiles.clear()
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    raw = json.loads(BLOOMING_RAW.read_text())
+    machine._save_both(data_dir, "community", raw["name"],
+                       sync.normalize_profile(raw, "community"), raw)
+    pushed = machine.push_prepared(machine.prepare_push(
+        host, data_dir, "community", raw["name"], params={"doseGrams": 17.5, "yieldGrams": 45}))
+    assert pushed["status"] == "pushed", pushed
+
+    capture.MIN_SHOT_SECONDS, capture.END_GRACE, capture.START_SAMPLES = 0.3, 0.4, 1
+    w = capture.Watcher(data_dir, host, idle_interval=0.1, active_interval=0.1)
+    w.start()
+    httpx.post(f"http://{host}/_sim/brew")
+    deadline = time.time() + 6
+    while not shots.list_shots(data_dir) and time.time() < deadline:
+        time.sleep(0.2)
+    w.stop()
+
+    (s,) = shots.list_shots(data_dir)
+    assert s["settings"]["doseGrams"] == 17.5 and s["settings"]["targetYieldGrams"] == 45, s["settings"]
+    assert len(s["settings"]["profileKey"]) == 12
+
+
+def _finished_shot(data_dir, profile_name, truncated=False):
+    """The record saved for a shot started with `profile_name` on the machine."""
+    w = capture.Watcher(data_dir, "127.0.0.1:9")
+    meta = w._start_meta({"profileName": profile_name})
+    builder = capture._ShotBuilder()
+    for i in range(300):
+        builder.add({"pressure": 9.0, "temperature": 93.0, "weight": i / 10, "flow": None},
+                    now=i / 10)
+    w._finish(builder, meta, truncated=truncated)
+    (saved,) = shots.list_shots(data_dir)
+    return saved
+
+
+def test_settings_are_unknown_rather_than_guessed():
+    nothing = {"profileKey": None, "targetYieldGrams": None, "doseGrams": None}
+    assert _finished_shot(pathlib.Path(tempfile.mkdtemp()), "Never synced")["settings"] == nothing
+
+
+def test_the_profile_key_ignores_dose_and_yield_and_survives_truncation():
+    raw = json.loads(BLOOMING_RAW.read_text())
+    keys = []
+    for target, truncated in ((36, False), (45, True)):
+        data_dir = pathlib.Path(tempfile.mkdtemp())
+        profile = {**sync.normalize_profile(raw, "community"), "targetWeightGrams": target}
+        machine._save_both(data_dir, "community", raw["name"], profile, {**raw, "recipe": {}})
+        saved = _finished_shot(data_dir, raw["name"], truncated)
+        assert saved["settings"]["targetYieldGrams"] == target
+        assert saved["settings"]["doseGrams"] is None
+        keys.append(saved["settings"]["profileKey"])
+    assert saved["anomalies"] == ["truncated"] and keys[0] == keys[1]
+
+
+def test_a_failed_settings_lookup_still_saves_the_shot():
+    real = machine.load_profile_file
+
+    def boom(*a):
+        raise OSError("unreadable")
+
+    machine.load_profile_file = boom
+    try:
+        saved = _finished_shot(pathlib.Path(tempfile.mkdtemp()), "Blooming espresso")
+    finally:
+        machine.load_profile_file = real
+    assert saved["profileName"] == "Blooming espresso"
+    assert set(saved["settings"].values()) == {None}
 
 
 def test_capture_samples_fast_and_evenly():

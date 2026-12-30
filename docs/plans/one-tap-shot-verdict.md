@@ -108,14 +108,14 @@ Files: `capture.py`, `tests/test_poller.py`, `tests/test_integration.py`
 Pushing a profile again overwrites it under the same name, so an older shot's dose and
 target are lost. Save them when the shot starts.
 
-- [ ] `Watcher._start_meta`: look the profile up by name with `machine.resolve_profile`
+- [x] `Watcher._start_meta`: look the profile up by name with `machine.resolve_profile`
   and its raw copy with `load_raw_profile` (local files only; the raw loader needs the
   real library, not "machine"). Add `settings` to the saved shot:
   `{"profileKey", "targetYieldGrams", "doseGrams"}`. `profileKey` is the first 12
   characters of the SHA-256 of `machine.structural_key(normalized profile)`.
-- [ ] Unknown values are `null`, never a guess. A failed lookup is logged and the shot
+- [x] Unknown values are `null`, never a guess. A failed lookup is logged and the shot
   is recorded anyway.
-- [ ] Tests: a simulated shot after a push carries the pushed dose and yield; an unknown
+- [x] Tests: a simulated shot after a push carries the pushed dose and yield; an unknown
   profile gives nulls; a lookup that raises still saves the shot.
 
 ### 4. Save the answer
