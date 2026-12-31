@@ -27,10 +27,11 @@ def match_process(raw: str) -> str | None:
 
 
 def parse_roast_date(raw: str) -> str | None:
-    """Parse a DD-MM (or DD/MM) roast date into an ISO date string.
+    """Parse a DD-MM (or DD/MM, DD.MM) roast date into an ISO date string.
 
-    A full ISO date (a saved bag's) is taken as it is. Without one, the year is inferred: current year, or the previous year if that date would
-    be in the future. Returns None if the input is empty or unparseable.
+    A full ISO date (a saved bag's) is taken as it is, and so is a written year
+    (DD.MM.YYYY, DD-MM-YY). Without one, the year is inferred: current year, or
+    the previous year if that date would be in the future. Returns None if the input is empty or unparseable.
     """
     raw = (raw or "").strip()
     if not raw:
@@ -40,14 +41,17 @@ def parse_roast_date(raw: str) -> str | None:
             return datetime.fromisoformat(raw).strftime("%Y-%m-%d")
         except ValueError:
             return None
-    parts = re.split(r"[-/]", raw)
-    if len(parts) != 2:
+    parts = re.split(r"[-/.]", raw)
+    if len(parts) not in (2, 3) or len(parts) == 3 and len(parts[2].strip()) not in (2, 4):
         return None
     try:
         dd, mm = int(parts[0]), int(parts[1])
         today = clock.now()
-        candidate = datetime(today.year, mm, dd, tzinfo=clock.LOCAL)
-        if candidate.date() > today.date():
+        year = today.year
+        if len(parts) == 3:
+            year = int(parts[2]) + (2000 if len(parts[2].strip()) == 2 else 0)
+        candidate = datetime(year, mm, dd, tzinfo=clock.LOCAL)
+        if len(parts) == 2 and candidate.date() > today.date():
             candidate = datetime(today.year - 1, mm, dd, tzinfo=clock.LOCAL)
         return candidate.strftime("%Y-%m-%d")
     except ValueError:

@@ -413,6 +413,7 @@ _PAGE = """<!doctype html>
   <div class="head"><button class="topbtn" id="beanBack">‹ Coffees</button><button class="topbtn" id="beanEdit">Edit</button></div>
   <div class="lab" id="beanRoaster" dir="auto"></div>
   <h1 id="beanTitle" dir="auto"></h1>
+  <div class="flags" id="beanNote" role="status"></div>
   <div class="card list" id="beanFacts" style="margin-top:12px"></div>
   <h2 class="sec">Best profile for it</h2>
   <div id="result"></div>
@@ -934,6 +935,7 @@ const factRows = rows => rows.filter(r => r[1]).map(([k, v]) =>
 function openCoffee(c) {
   if (!c) return;
   shown = c;
+  $("beanNote").textContent = "";
   const o = c.origin || {}, d = c.daysSinceRoast;
   $("beanRoaster").textContent = c.roaster || "";
   $("beanTitle").textContent = c.name || c.id;
@@ -1024,7 +1026,10 @@ $("form").addEventListener("submit", async e => {
   if (target.kind === "bag") {
     Object.assign(target.bag, {status: "saved", fields: values, existed: j.existed});
     showView("scan"); renderScan();
-  } else openCoffee(savedCoffees.find(c => c.file === j.id));
+  } else {
+    openCoffee(savedCoffees.find(c => c.file === j.id));
+    if (target.kind === "new" && j.existed) $("beanNote").textContent = "Updated the coffee you already had.";
+  }
 });
 $("addType").onclick = () => openForm({kind: "new"}, {});
 $("beanEdit").onclick = () => openForm({kind: "edit", file: shown.file}, formFields(shown));
@@ -2450,8 +2455,8 @@ class _Handler(BaseHTTPRequestHandler):
             error = "Give the coffee a name."
         elif str(form.get("roastLevel") or "").strip().lower() not in coffee_input.VALID_ROAST_LEVELS:
             error = "Pick a roast level."
-        elif old:
-            # Replacing with something unreadable would silently clear the old value.
+        else:
+            # Saving something unreadable would silently drop it.
             for key, parse, what in (("roastDate", coffee_input.parse_roast_date, "roast date"),
                                      ("altitude", coffee_input.parse_altitude, "altitude")):
                 text = str(form.get(key) or "").strip()
@@ -2462,8 +2467,16 @@ class _Handler(BaseHTTPRequestHandler):
             return
         coffee = _coffee_from_form(form)
         slug = old["file"] if old else store.record_slug(coffee["name"], coffee.get("roaster", ""))
-        existed = (self.data_dir / "coffees" / f"{slug}.json").exists()
-        store.save_coffee(self.data_dir, coffee, replace=bool(old), file=slug)
+        there = next((c for c in store.list_coffees(self.data_dir) if c["file"] == slug), None)
+        same = lambda c: [" ".join(str(c.get(k) or "").split()).lower() for k in ("name", "roaster")]
+        # Two different pairs can make one file name ("Guji" + "Lot 5", "Guji Lot" + "5").
+        if there and not old and same(there) != same(coffee):
+            by = f" by {there['roaster']}" if there.get("roaster") else ""
+            self._send_json({"error": f"'{there.get('name', '')}'{by} is already saved under almost "
+                             "the same name. Change the name or roaster a little."}, status=400)
+            return
+        existed = there is not None
+        store.save_coffee(self.data_dir, coffee, replace=bool(old), file=slug, new_bag=True)
         self._send_json({"id": slug, "existed": existed, "coffees": _coffees(self.data_dir)})
 
     def _handle_coffee_delete(self):

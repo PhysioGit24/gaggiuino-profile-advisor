@@ -55,13 +55,14 @@ _FORM_FIELDS = {"roastLevel", "name", "roaster", "origin", "altitudeMeters", "va
 
 
 def save_coffee(data_dir: pathlib.Path, coffee: dict[str, Any], replace: bool = False,
-                file: str | None = None) -> pathlib.Path | None:
+                file: str | None = None, new_bag: bool = False) -> pathlib.Path | None:
     """Persist a bean record. No-op (returns None) when the coffee has no name.
 
     Merges over any existing record for the same slug so details accumulate across
     searches (e.g. altitude added on a later visit). `replace` drops the form's own
     fields from the old record first, so clearing one sticks; pinned settings and
-    anything the form doesn't show survive. `file` names the record to write when
+    anything the form doesn't show survive. `new_bag` drops the last bag's roast
+    date, so one given without a date doesn't inherit it. `file` names the record to write when
     it isn't the one the name would give.
     """
     name = (coffee.get("name") or "").strip()
@@ -80,6 +81,8 @@ def save_coffee(data_dir: pathlib.Path, coffee: dict[str, Any], replace: bool = 
     if path.exists():
         try:
             existing = json.loads(path.read_text())
+            if new_bag:
+                existing.pop("bagRoastDate", None)
             if replace:
                 # The form has one box for origin: unless it changed, keep the
                 # country and farm it can't show.

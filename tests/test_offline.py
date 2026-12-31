@@ -2153,12 +2153,24 @@ def test_a_coffee_is_saved_without_a_recommendation():
 
         path = d / "coffees" / f"{saved['id']}.json"
         path.write_text(json.dumps({**saved, "preferredRatio": "1:2.5"}))
-        r = save({"name": "Hill Lot", "roaster": "Invented Roasters", "roastLevel": "medium",
+        # Looking it up or recommending keeps the bag's date.
+        assert httpx.post(f"{base}/api/recommend", json={"coffeeId": saved["id"]}).status_code == 200
+        assert store.list_coffees(d)[0]["bagRoastDate"] == "2026-09-01"
+        r = save({"name": "hill  lot", "roaster": "Invented Roasters", "roastLevel": "medium",
                   "variety": "Bourbon"})
         (merged,) = r.json()["coffees"]
         assert r.json()["existed"] is True
-        assert (merged["preferredRatio"], merged["bagRoastDate"], merged["roastLevel"],
-                merged["variety"]) == ("1:2.5", "2026-09-01", "medium", "Bourbon")
+        assert (merged["preferredRatio"], merged["roastLevel"],
+                merged["variety"]) == ("1:2.5", "medium", "Bourbon")
+        assert "bagRoastDate" not in merged, "saved again without a date: a new bag"
+
+        assert save({"name": "Lot 5", "roaster": "Hill", "roastLevel": "light"}).status_code == 200
+        r = save({"name": "Lot", "roaster": "5 Hill", "roastLevel": "dark"})
+        assert r.status_code == 400 and "'Lot 5' by Hill" in r.json()["error"], r.text
+        r = save({"name": "Other", "roastLevel": "light", "roastDate": "soon"})
+        assert r.status_code == 400 and "roast date" in r.json()["error"], r.text
+        assert [c["roastLevel"] for c in store.list_coffees(d) if c["name"] == "Lot 5"] == ["light"]
+        assert store.delete_coffee(d, store.record_slug("Lot 5", "Hill"))
 
         for body, word in (({"roastLevel": "light"}, "name"), ({"name": "  "}, "name"),
                            ({"name": "Other"}, "roast level"),
@@ -2241,6 +2253,11 @@ def test_the_stored_roast_date_can_be_sent_back():
 
     assert coffee_input.parse_roast_date("2025-02-03") == "2025-02-03"
     assert coffee_input.parse_roast_date("2025-13-03") is None
+    for written in ("03.02.2025", "03-02-25", "3/2/2025"):
+        assert coffee_input.parse_roast_date(written) == "2025-02-03", written
+    assert coffee_input.parse_roast_date("03.02") == coffee_input.parse_roast_date("03-02")
+    for bad in ("3.2.5", "31.02.2025", "1.2.3.4"):
+        assert coffee_input.parse_roast_date(bad) is None, bad
     coffee = store.record_to_coffee({"name": "Hill Lot", "bagRoastDate": "2026-09-01"})
     assert "bagRoastDate" not in coffee and "roastDate" not in coffee
 
