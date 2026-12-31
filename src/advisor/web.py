@@ -85,7 +85,7 @@ _PAGE = """<!doctype html>
 
   /* the ring: one shot, thicker where the pressure was higher */
   .ringbox { position:relative; display:grid; place-items:center; margin:6px 0 4px; }
-  .ringbox > svg { width:min(320px, 100%, 46vh); height:auto; overflow:visible; }
+  .ringbox > svg { width:min(320px, 100%, 42vh); height:auto; overflow:visible; }
   .mid { position:absolute; text-align:center; display:flex; flex-direction:column; gap:2px;
     color:#d9c6b6; max-width:62%; }
   .big { font-size:60px; line-height:1; font-weight:800; color:var(--ink); }
@@ -101,20 +101,25 @@ _PAGE = """<!doctype html>
   .status .pill { margin-inline-start:auto; }
   .pill:disabled { opacity:.45; cursor:default; }
 
-  /* active coffee line */
-  .bean { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; padding:0 0 18px;
-    color:var(--muted); font-size:13px; }
-  .bean b { color:var(--ink); font-weight:600; font-size:14px; }
-  .bean button { color:var(--accent); font-size:13px; padding:2px 4px; }
+  /* Today: the ring, then the cards under it */
+  .heroNote { text-align:center; color:var(--muted); font-size:14px; margin:0 0 14px; }
+  .lab { color:var(--muted); font-size:14px; }
+  .bean { display:flex; align-items:center; gap:4px 8px; flex-wrap:wrap; color:var(--muted); font-size:14px; }
+  .bean b { color:var(--ink); }
+  .bean button { color:var(--accent); margin-inline-start:auto; }
+  .filed { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 
-  /* the hero readout */
-  .hero { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; padding:18px 8px;
-    background:var(--panel); border-radius:18px; }
-  .hero .cell { text-align:center; }
-  .hero .v { font-size:34px; font-weight:700; letter-spacing:-.02em; line-height:1.1; }
-  .hero .u { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.09em; margin-top:3px; }
-  .hero.live .v { color:var(--accent); }
-  .heroNote { text-align:center; color:var(--muted); font-size:12px; padding:8px 0 0; }
+  /* while a shot runs */
+  body:not(.live) #liveBar, body:not(.live) #liveCards { display:none; }
+  body.live #todayHead, body.live #heroNote, body.live #lastShot, body.live #beanCard,
+  body.live[data-view="shot"] nav { display:none; }
+  body.live #v-shot { display:flex; flex-direction:column; }
+  body.live #statusRow { order:1; }
+  #liveBar .pill:first-child { color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .two { display:flex; gap:10px; }
+  .two > * { flex:1; min-width:0; }
+  .val { display:flex; justify-content:space-between; align-items:baseline; font-family:var(--head); }
+  .val b { font-size:36px; font-weight:800; }
 
   /* sections and cards */
   h2.sec { font-size:18px; margin:22px 2px 10px; }
@@ -193,6 +198,14 @@ _PAGE = """<!doctype html>
   .star.on { background:var(--fill); color:var(--ink); }
   .actrow { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
   .rrow { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+  .card > .rrow:first-child { margin-top:0; }
+  .taste summary { display:flex; justify-content:space-between; align-items:center; min-height:44px;
+    cursor:pointer; list-style:none; }
+  .taste summary::-webkit-details-marker { display:none; }
+  .taste summary em { font-style:normal; color:var(--accent); }
+  .verdict + .taste { border-top:1px solid var(--line); margin-top:10px; }
+  .card > .more, details.more.card { padding-block:0; margin-top:0; }
+  details.more.card[open] { padding-bottom:14px; }
   .rrow input.notes { flex:1; min-width:150px; }
   .rrow input.yield { max-width:86px; }
   .profrow { display:flex; gap:8px; align-items:center; margin-top:10px; }
@@ -203,9 +216,8 @@ _PAGE = """<!doctype html>
   .btn.primary:disabled { opacity:.45; cursor:default; }
 
   /* verdict */
-  .verdict { margin-top:12px; border-inline-start:2px solid var(--accent); padding:2px 0 2px 12px; }
-  .verdict h3 { margin:0 0 6px; font-size:16px; font-weight:700; }
-  .verdict li { color:var(--muted); font-size:13.5px; margin:3px 0; list-style:none; }
+  .verdict h3 { margin:2px 0 8px; font-size:19px; font-weight:700; }
+  .verdict li { color:var(--muted); font-size:14px; margin:3px 0; list-style:none; }
   .verdict ul { margin:0; padding:0; }
   .verdict .then { color:var(--muted); font-size:13px; margin-top:8px; font-style:italic; }
   .conf { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.08em; }
@@ -223,12 +235,14 @@ _PAGE = """<!doctype html>
   .detail { padding:12px 2px 18px; border-bottom:1px solid var(--line); }
   .flags { color:var(--warn); font-size:12.5px; margin-bottom:8px; }
 
-  .chart svg { width:100%; height:auto; display:block; margin-top:10px; }
+  .chart:not(:empty) { background:var(--panel); border-radius:18px; padding:8px 10px 10px; margin:10px 0; }
+  .simcard .chart:not(:empty), .simcard > svg { background:none; padding:0; }
+  .chart svg { width:100%; height:auto; display:block; }
   /* Uniform scaling now: the chart used to be stretched to a fixed height, which
      would stretch the axis labels with it. A slightly shorter chart with legible
      numbers beats a taller one with squashed ones. */
-  .chart .ax { fill:var(--muted); font-size:9px; font-variant-numeric:tabular-nums; }
-  .legend { display:flex; gap:14px; font-size:11px; color:var(--muted); margin-top:4px; flex-wrap:wrap; }
+  .ax { fill:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+  .legend { display:flex; gap:4px 14px; font-size:12px; color:var(--muted); margin-top:4px; flex-wrap:wrap; }
   .legend i { display:inline-block; width:10px; height:2px; vertical-align:middle; margin-inline-end:5px; }
   .legend b { font-weight:600; font-variant-numeric:tabular-nums; color:var(--ink); }
 
@@ -295,9 +309,12 @@ _PAGE = """<!doctype html>
 
 <!-- ─────────── TODAY ─────────── -->
 <div class="wrap" id="v-shot">
-  <div class="head"><h1 id="todayTitle">Today's shot</h1></div>
+  <div class="head" id="todayHead"><h1 id="todayTitle">Today's shot</h1></div>
+  <div class="head" id="liveBar">
+    <span class="pill" id="liveCoffee" dir="auto"></span><span class="pill num" id="liveTemp"></span>
+  </div>
 
-  <div class="status">
+  <div class="status" id="statusRow">
     <span class="dot off" id="dot"></span>
     <span class="temp num" id="temp">—</span>
     <span class="lbl" id="statusLbl">connecting…</span>
@@ -305,21 +322,23 @@ _PAGE = """<!doctype html>
   </div>
   <div id="warnBox"></div>
 
-  <div class="bean">
-    <b id="beanName">No coffee selected</b>
-    <span id="beanProfile"></span>
-    <button id="changeBean">change</button>
+  <div class="ringbox" id="hero"></div>
+  <div class="heroNote" id="heroNote" dir="auto"></div>
+  <div class="two" id="liveCards">
+    <div class="card"><div class="lab">Pressure</div>
+      <div class="val num"><b id="livePressure">—</b><span>bar</span></div></div>
+    <div class="card"><div class="lab">In the cup</div>
+      <div class="val num"><b id="liveGrams">—</b><span>g</span></div></div>
   </div>
-
-  <div class="hero" id="hero">
-    <div class="cell"><div class="v num" id="h1">—</div><div class="u" id="u1">seconds</div></div>
-    <div class="cell"><div class="v num" id="h2">—</div><div class="u">bar</div></div>
-    <div class="cell"><div class="v num" id="h3">—</div><div class="u">grams</div></div>
-  </div>
-  <div class="heroNote" id="heroNote"></div>
 
   <div id="lastShot"></div>
 
+  <div class="card bean" id="beanCard">
+    <span>Brewing</span>
+    <b id="beanName" dir="auto">No coffee selected</b>
+    <span id="beanProfile" dir="auto"></span>
+    <button id="changeBean">change</button>
+  </div>
 </div>
 
 <!-- ─────────── SHOTS ─────────── -->
@@ -1117,14 +1136,27 @@ const fmtClock = ts => String(ts || "").slice(11, 16);
 // nothing — never a 0 that only means "no reading".
 const shotYield = s => {
   const g = (s && (s.yieldGrams || s.finalWeightGrams)) || null;
-  return g ? g.toFixed(1) : "—";
+  return g ? g.toFixed(0) : "—";
 };
 
-function setHero(a, b, c, live, note, unit1) {
-  $("h1").textContent = a; $("h2").textContent = b; $("h3").textContent = c;
-  $("u1").textContent = unit1 || "seconds";
-  $("hero").classList.toggle("live", !!live);
-  $("heroNote").textContent = note || "";
+// The running shot, as seen by this page: {at: seconds so far, p: pressure by
+// second}. The ring fills toward 60 s.
+let live = null, capturing = false;
+function renderLive(d, st) {
+  const at = d.shotElapsedSeconds || 0;
+  if (!live || at < live.at) { live = {at, p: []}; shotSig = null; }   // a new shot
+  live.at = at;
+  if (st.pressure != null) live.p[Math.floor(at)] = st.pressure;
+  let last = 0;
+  const points = Array.from({length: Math.floor(at) + 1}, (_, i) => last = live.p[i] ?? last);
+  $("hero").innerHTML = ring(points, 320, {frac: at / 60, track: true}) +
+    `<div class="mid"><span>Shot time</span><b class="big num">${at.toFixed(0)}<small> s</small></b>
+      <span dir="auto">${esc(d.shotProfileName || "")}</span></div>`;
+  $("livePressure").textContent = st.pressure != null ? st.pressure.toFixed(1) : "—";
+  // A flat 0.0 is this machine's "no scale reading", not a weight.
+  $("liveGrams").textContent = st.weight ? st.weight.toFixed(1) : "—";
+  $("liveTemp").textContent = st.temperature != null ? `${st.temperature.toFixed(1)}°` : "—";
+  $("liveCoffee").textContent = $("beanName").textContent;
 }
 
 async function refresh() {
@@ -1175,27 +1207,17 @@ async function refresh() {
   const ac = d.activeCoffee;
   activeCoffeeId = (ac && ac.coffeeId) || null;
   $("beanName").textContent = ac && ac.coffeeId ? (ac.coffeeName || ac.coffeeId) : "No coffee selected";
-  $("beanProfile").textContent = ac && ac.profileName ? `· ${ac.profileName}` : "";
+  $("beanProfile").textContent = ac && ac.profileName ? ac.profileName : "";
   $("beanName").style.color = ac && ac.coffeeId ? "" : "var(--warn)";
 
   // hero + shots
   const shots = d.recentShots || [];
   days = d.days || [];
   latestShot = shots[0] || null;
-  if (d.capturing) {
-    setHero(d.shotElapsedSeconds != null ? d.shotElapsedSeconds.toFixed(0) : "—",
-            st.pressure != null ? st.pressure.toFixed(1) : "—",
-            // A flat 0.0 is this machine's "no scale reading", not a weight.
-            st.weight ? st.weight.toFixed(1) : "—", true,
-            d.shotProfileName || "");
-  } else if (latestShot) {
-    setHero(latestShot.durationSeconds != null ? latestShot.durationSeconds.toFixed(0) : "—",
-            latestShot.peakPressureBar != null ? latestShot.peakPressureBar.toFixed(1) : "—",
-            shotYield(latestShot), false,
-            "last shot · " + (latestShot.profileName || ""));
-  } else {
-    setHero("—", "—", "—", false, "no shots yet");
-  }
+  capturing = !!d.capturing;
+  document.body.classList.toggle("live", capturing);
+  if (capturing) renderLive(d, st);
+  else if (live) { live = null; shotSig = null; }   // put the last shot's ring back
   renderShots(shots);
 }
 
@@ -1213,29 +1235,39 @@ function renderShots(shots) {
     (document.activeElement.closest("#shotList") || document.activeElement.closest("#lastShot"));
   if (sig === shotSig || typing) return;
   shotSig = sig;
-  // The newest shot leads, unless you've filed it — then everything is a line.
-  const lead = (shots[0] && !handled.has(shots[0].timestamp)) ? shots[0] : null;
-  renderLastShot(lead);
-  renderShotList(lead ? shots.slice(1) : shots);
+  // The newest shot is on Today; unless you've dealt with it, it isn't repeated below.
+  const filed = !shots[0] || handled.has(shots[0].timestamp);
+  renderLastShot(shots[0]);
+  renderShotList(filed ? shots : shots.slice(1));
 }
 
-// The most recent shot gets the rating controls up front — that's the loop.
+// Today: the last shot's ring, then the controls — that's the loop.
 function renderLastShot(s) {
   const box = $("lastShot");
+  if (!capturing) {
+    $("todayTitle").textContent = !s || String(s.timestamp).slice(0, 10) === days[0] ? "Today's shot" : "Last shot";
+    $("hero").innerHTML = ring(s && s.ring, 320, {dots: !!s}) + `<div class="mid">` + (s
+      ? `<b class="big num">${s.durationSeconds != null ? s.durationSeconds.toFixed(0) : "—"}<small> s</small></b>
+         <span>${shotYield(s)} g out · <bdi>${esc(s.profileName || "")}</bdi></span>`
+      : `<b class="big">—</b><span>no shots yet</span>`) + `</div>`;
+    $("heroNote").textContent = s ? `${beanOf(s)} · ${fmtWhen(s.timestamp)}` : "";
+  }
   if (!s) { box.innerHTML = ""; return; }
-  box.innerHTML = `<div class="panel" style="margin-top:18px">
-      <div class="muted" style="margin-bottom:10px">
-        ${esc(fmtTs(s.timestamp))} · ${esc(s.coffeeName || s.coffeeId || "")}
-      </div>
-      ${flagLine(s)}
-      ${rateBlock(s)}
-      ${endedLine(s)}
-      ${verdictBlock(s, true)}
-      <div class="chart" id="chart-${esc(s.timestamp)}"></div>
-    </div>`;
+  if (handled.has(s.timestamp)) {
+    box.innerHTML = `<div class="card filed"><span class="muted">You've dealt with this one.</span>
+      <button class="btn reopenShot" data-ts="${esc(s.timestamp)}">Reopen this one</button></div>`;
+    wireShot(box, s);
+    return;
+  }
+  box.innerHTML = `${flagLine(s)}
+    ${rateBlock(s, true)}
+    ${endedLine(s)}
+    <div class="chart" id="chart-${esc(s.timestamp)}"></div>`;
   wireShot(box, s);
   showLeadChart(s.timestamp);
 }
+
+const beanOf = s => s.coffeeName || (s.coffeeId === "_unassigned" ? "" : s.coffeeId) || "not filed";
 
 const flagLine = s => (s.anomalies || []).length
   ? `<div class="flags">⚠ ${esc((s.anomalies).map(a => FLAGS[a] || a).join(" · "))}</div>` : "";
@@ -1319,19 +1351,20 @@ function grindFields(scope, s) {
           grindSource: draft(s.timestamp).grind === undefined ? "carried" : "typed"};
 }
 
-function rateBlock(s) {
+// The answers asked for up front, then the advice, then everything else.
+function rateBlock(s, lead) {
   const ts = esc(s.timestamp || ""), d = draft(s.timestamp);
   const rating = d.rating ?? s.rating;
-  const open = moreOpen.get(s.timestamp) ?? !!(s.rating || s.notes);
-  return `${verdictRow(s)}
-    ${grindRow(s)}
-    <details class="more" data-ts="${ts}"${open ? " open" : ""}>
+  const open = moreOpen.get(s.timestamp) ?? !!s.rating;
+  return `<div class="card">${verdictRow(s)}
+    ${grindRow(s)}</div>
+    <div class="card">${verdictBlock(s, lead)}${tasteRow(s)}</div>
+    <details class="more card" data-ts="${ts}"${open ? " open" : ""}>
       <summary>More</summary>
       <div class="muted" style="margin-bottom:7px">How was it?</div>
       <div class="stars">${[1,2,3,4,5].map(n =>
         `<button class="star${rating === n ? " on" : ""}" data-ts="${ts}" data-rate="${n}">${n}</button>`).join("")}</div>
       <div class="rrow">
-        <input class="notes" aria-label="Taste note" data-ts="${ts}" dir="auto" placeholder="sour? bitter? thin?" value="${esc(d.notes ?? s.notes ?? "")}">
         <input class="yield num" aria-label="Yield in grams" data-ts="${ts}" dir="ltr" inputmode="decimal"
                placeholder="${s.finalWeightGrams ? "yield g" : "yield g — type it"}"
                value="${esc(d.yield ?? s.yieldGrams ?? "")}">
@@ -1345,6 +1378,21 @@ function rateBlock(s) {
       </div>
     </details>
     <div class="rrow"><button class="btn rchart" data-ts="${ts}">curve</button></div>`;
+}
+
+// The note box is in sight when the advice asks how it tasted.
+const tasteOpen = new Map();
+function tasteRow(s) {
+  const ts = esc(s.timestamp || ""), notes = draft(s.timestamp).notes ?? s.notes ?? "";
+  const asked = /tasting note/i.test((s.diagnosis && s.diagnosis.headline) || "");
+  const open = tasteOpen.get(s.timestamp) ?? (asked || !!notes);
+  return `<details class="taste" data-ts="${ts}"${open ? " open" : ""}>
+    <summary><span>Taste</span><em>${notes ? "Your note" : "Add a note"}</em></summary>
+    <div class="rrow">
+      <input class="notes" aria-label="Taste note" data-ts="${ts}" dir="auto" placeholder="sour? bitter? thin?" value="${esc(notes)}">
+      <button class="btn primary rsave" data-ts="${ts}">Save note</button>
+    </div>
+  </details>`;
 }
 
 // Filled by loadProfiles(); until then the select still offers the shot's own
@@ -1385,6 +1433,7 @@ function verdictBlock(s, lead) {
   const done = lead ? `<button class="btn doneShot" data-ts="${esc(s.timestamp)}">${
       sug ? "Not this time" : "Got it"}</button>` : "";
   return `<div class="verdict">
+      <div class="lab">${lead ? "Next shot" : "Advice"}</div>
       <h3>${esc(d.headline)}</h3><ul>${ev}</ul>
       ${d.secondary ? `<div class="then">Then, if that isn't enough: ${esc(d.secondary)}</div>` : ""}
       <div class="conf" style="margin-top:8px">${esc(d.confidence || "")} confidence</div>
@@ -1421,8 +1470,7 @@ function renderShotList(arr) {
       <div class="detail" id="d-${ts}" hidden>
         ${flagLine(s)}
         <div class="muted" style="margin-bottom:8px" dir="auto">${esc(s.coffeeName || s.coffeeId || "")} · ${esc(s.profileName || "")}</div>
-        ${rateBlock(s)}
-        ${verdictBlock(s, false)}
+        ${rateBlock(s, false)}
         ${handled.has(s.timestamp) && arr[0] === s
           ? `<button class="btn reopenShot" data-ts="${ts}" style="margin-bottom:10px">Reopen this one</button>` : ""}
         <div class="chart" id="chart-${ts}"></div>
@@ -1460,10 +1508,12 @@ function wireShot(scope, s) {
   });
   scope.querySelectorAll(`.more[data-ts="${ts}"] summary`).forEach(x =>
     x.onclick = () => moreOpen.set(ts, !x.parentNode.open));
+  scope.querySelectorAll(`.taste[data-ts="${ts}"] summary`).forEach(x =>
+    x.onclick = () => tasteOpen.set(ts, !x.parentNode.open));
   scope.querySelectorAll(`.vbtn[data-ts="${ts}"]`).forEach(b => b.onclick = () => saveVerdict(scope, s, b));
   scope.querySelectorAll(`.gsave[data-ts="${ts}"]`).forEach(b => b.onclick = () => saveGrind(scope, s, b));
   scope.querySelectorAll(`.rsave[data-ts="${ts}"]`).forEach(b => b.onclick = () => rateShot(scope, s, b));
-  scope.querySelectorAll(`.rchart[data-ts="${ts}"]`).forEach(b => b.onclick = () => toggleChart(ts));
+  scope.querySelectorAll(`.rchart[data-ts="${ts}"]`).forEach(b => b.onclick = () => toggleChart(scope, ts));
   scope.querySelectorAll(`.assignBtn[data-ts="${ts}"]`).forEach(b => b.onclick = () => assignShot(ts));
   scope.querySelectorAll(`.applyFix[data-ts="${ts}"]`).forEach(b => b.onclick = () => applyFix(s));
   scope.querySelectorAll(`.doneShot[data-ts="${ts}"]`).forEach(b => b.onclick = () => markHandled(ts));
@@ -1552,7 +1602,7 @@ async function assignShot(ts) {
 let leadChart = {ts: null};
 async function showLeadChart(ts) {
   if (leadChart.ts !== ts) leadChart = {ts, html: "", closed: false, loading: false};
-  const mine = leadChart, box = $("chart-" + ts);
+  const mine = leadChart, find = () => $("lastShot").querySelector(`[id="chart-${ts}"]`), box = find();
   if (mine.closed || !box) return;
   box.innerHTML = mine.html || "…";
   if (mine.html || mine.loading) return;
@@ -1560,7 +1610,7 @@ async function showLeadChart(ts) {
   const got = await fetchChart(ts);
   mine.loading = false;
   if (got.ok) mine.html = got.html;          // a failure is tried again on the next redraw
-  const now = $("chart-" + ts);              // the card may have been redrawn meanwhile
+  const now = find();                        // the card may have been redrawn meanwhile
   if (now && leadChart === mine && !mine.closed) now.innerHTML = got.html;
 }
 
@@ -1573,10 +1623,10 @@ async function fetchChart(ts) {
   } catch (e) { return {ok: false, html: esc(String(e))}; }
 }
 
-async function toggleChart(ts) {
-  const box = $("chart-" + ts);
+async function toggleChart(scope, ts) {
+  const box = scope.querySelector(`[id="chart-${ts}"]`);
   if (!box) return;
-  if (box.closest("#lastShot")) {
+  if (scope.id === "lastShot") {
     leadChart.closed = !!box.innerHTML;
     if (leadChart.closed) box.innerHTML = ""; else showLeadChart(ts);
     return;
@@ -1596,7 +1646,7 @@ function shotChart(tr, meta) {
   // Compact is the same renderer at card size — a second chart function would
   // be a second thing to keep honest.
   const small = meta && meta.compact;
-  const W = 620, H = small ? 130 : 210, ML = 34, MR = small ? 12 : 36, MT = 12, MB = 26;
+  const W = 320, H = small ? 160 : 220, ML = 24, MR = small ? 10 : 30, MT = 20, MB = 34;
   const x0 = ML, x1 = W - MR, y0 = MT, y1 = H - MB;
   const t0 = t[0], tEnd = t[t.length - 1] || 1, span = (tEnd - t0) || 1;
   const X = v => x0 + (x1 - x0) * ((v - t0) / span);
@@ -1654,18 +1704,18 @@ function shotChart(tr, meta) {
         class="ax">${(RIGHT_HI * i / BANDS).toFixed(0)}</text>`);
   }
   // Time ticks: every 10s, or every 5s on a short shot.
-  const step = span <= 30 ? 5 : 10;
+  const step = [5, 10, 20, 30].find(n => span / n <= 8) || 60;
   for (let k = step; k <= span; k += step) {
     const px = X(t0 + k);
     grid += `<line x1="${px.toFixed(1)}" y1="${y0}" x2="${px.toFixed(1)}" y2="${y1}"
       stroke="var(--line)" stroke-width="1" opacity="0.45"/>`;
-    ticks += `<text x="${px.toFixed(1)}" y="${y1 + 14}" text-anchor="middle" class="ax">${k}</text>`;
+    ticks += `<text x="${px.toFixed(1)}" y="${y1 + 16}" text-anchor="middle" class="ax">${k}</text>`;
   }
   const axes = `<line x1="${x0}" y1="${y0}" x2="${x0}" y2="${y1}" stroke="var(--line)"/>` +
     (small ? "" : `<line x1="${x1}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="var(--line)"/>`);
-  const titles = `<text x="${x0 - 6}" y="${y0 - 3}" text-anchor="end" class="ax">${small ? "bar · ml/s" : "bar · g/s"}</text>` +
-    (small ? "" : `<text x="${x1 + 6}" y="${y0 - 3}" text-anchor="start" class="ax">g</text>`) +
-    `<text x="${((x0 + x1) / 2).toFixed(1)}" y="${H - 4}" text-anchor="middle" class="ax">seconds</text>`;
+  const titles = `<text x="0" y="${y0 - 9}" class="ax">${small ? "bar · ml/s" : "bar · g/s"}</text>` +
+    (small ? "" : `<text x="${W}" y="${y0 - 9}" text-anchor="end" class="ax">g</text>`) +
+    `<text x="${((x0 + x1) / 2).toFixed(1)}" y="${H - 3}" text-anchor="middle" class="ax">seconds</text>`;
 
   return `<svg viewBox="0 0 ${W} ${H}" role="img"
       aria-label="Shot curve: pressure and flow against the left axis, weight against the right.">
@@ -1695,8 +1745,11 @@ $("machineHostBtn").onclick = async () => {
 
 loadSaved();
 loadProfiles();
-refresh();
-setInterval(refresh, 2000);
+// Every second while a shot runs, else every two.
+async function poll() {
+  try { await refresh(); } finally { setTimeout(poll, capturing ? 1000 : 2000); }
+}
+poll();
 // The machine is usually off when the page loads; pick its profiles up
 // once it comes on, then stop asking.
 const profilePoll = setInterval(async () => {

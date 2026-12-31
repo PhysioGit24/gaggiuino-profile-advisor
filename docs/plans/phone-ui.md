@@ -112,13 +112,13 @@ Files: `web.py`, `src/advisor/assets/bricolage.woff2`, `src/advisor/assets/OFL.t
 ### 5. Today and the live shot
 Files: `web.py`, `tests/test_offline.py`, `tests/test_engine.py`
 
-- [ ] Today: the last shot's ring with seconds, grams and profile; Better / Same / Worse;
+- [x] Today: the last shot's ring with seconds, grams and profile; Better / Same / Worse;
   the grind box; the advice; and, when the advice asks for a taste note, a visible note box.
   Stars, yield and profile stay under "More". Title is "Today's shot" or "Last shot".
-- [ ] While a shot runs: the ring fills toward 60 s with live seconds, bar and grams,
+- [x] While a shot runs: the ring fills toward 60 s with live seconds, bar and grams,
   polling every second and going back to two after. If the weight is missing, show "—".
-- [ ] Keep drafts, "Got it" and reopen, every entry of `warnings`, the power button and the full curve.
-- [ ] Curve labels at least 11 px on a 390 px screen, in the page's colours, not overlapping,
+- [x] Keep drafts, "Got it" and reopen, every entry of `warnings`, the power button and the full curve.
+- [x] Curve labels at least 11 px on a 390 px screen, in the page's colours, not overlapping,
   on the compare screen too.
 
 ### 6. Shots

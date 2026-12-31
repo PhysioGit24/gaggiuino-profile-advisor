@@ -127,6 +127,19 @@ def test_the_page_has_four_tabs_and_serves_its_own_font():
     assert 'advisor = ["assets/*"]' in (ROOT / "pyproject.toml").read_text()
 
 
+def test_today_shows_the_ring_the_live_shot_and_the_taste_note():
+    from advisor import web
+
+    page = web._PAGE
+    for marker in ("renderLive", "Shot time", 'id="livePressure"', 'id="liveGrams"',
+                   "capturing ? 1000 : 2000", "tasting note", "Next shot", "Reopen this one"):
+        assert marker in page, marker
+    # The note box opens on the words diagnose.py really uses.
+    assert "tasting note" in (ROOT / "src" / "advisor" / "diagnose.py").read_text()
+    # The chart is drawn near a phone's width, so its labels stay readable.
+    assert "const W = 320" in page and "font-size:12px" in page
+
+
 def test_nothing_writes_to_the_machine_outside_push_profile():
     """The read-only guarantee, enforced rather than asserted.
 
