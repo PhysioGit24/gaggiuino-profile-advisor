@@ -782,10 +782,10 @@ def test_a_timeout_partway_keeps_what_was_read():
     httpd, host, data_dir, _ = _card_of(1, 2, 3)
     real = card._get
 
-    def stalls(client, host, path):
+    def stalls(client, host, path, *rest):
         if path == "2":
             raise httpx.ReadTimeout("card stalled")
-        return real(client, host, path)
+        return real(client, host, path, *rest)
 
     card._get = stalls
     try:
@@ -812,7 +812,7 @@ def test_a_replaced_card_is_read_from_the_start():
 
 def test_a_check_stopped_for_a_shot_resumes_later():
     httpd, host, data_dir, _ = _card_of(1, 2, 3, 4)
-    answers = iter([True, True])             # the start, then shot 1
+    answers = iter([True, True, True])       # the start, the newest, shot 1
     assert card.check_new(host, data_dir, lambda: next(answers, False)) == 2
     assert _opened(httpd) == [4, 1] and _last_id(data_dir) == 1
     assert card.check_new(host, data_dir, lambda: True) == 2
@@ -936,7 +936,7 @@ def test_no_history_or_a_lost_machine_is_not_a_card_warning():
 
     real, calls = card._get, []
 
-    def switched_off(client, host, path):
+    def switched_off(client, host, path, *rest):
         calls.append(path)
         raise (RuntimeError("a bug") if len(calls) == 1 else httpx.ConnectError("gone"))
 
@@ -953,11 +953,11 @@ def test_a_check_cut_short_by_a_shot_is_finished_afterwards():
     httpd, host, data_dir, _ = _card_of(1, 2, 3)
     real = card._get
 
-    def brew_starts(client, host, path):
-        if path == "1" and len(_card_reads(httpd)) < 3:
+    def brew_starts(client, host, path, *rest):
+        if path == "2" and len(_card_reads(httpd)) < 4:
             httpd.state.script = [mock_gaggiuino._frame(0.1, 93.0, 0.0, steaming=True)]
             time.sleep(0.3)
-        return real(client, host, path)
+        return real(client, host, path, *rest)
 
     card._get = brew_starts
     try:
@@ -1022,7 +1022,7 @@ def test_a_shot_recorded_live_triggers_a_check_and_is_not_doubled():
     try:
         with _auto_import(host, data_dir):
             _until(lambda: _imported(data_dir) == [1])
-            httpd.state.card[2] = _card_shot(2, clock.now())  # the card's copy of the next shot
+            httpd.state.card[2] = _card_shot(2, clock.now() - timedelta(seconds=29))  # its card copy
             _opened(httpd)
             time.sleep(0.4)
             assert _card_reads(httpd) == [], "no check was due yet"
@@ -1032,6 +1032,52 @@ def test_a_shot_recorded_live_triggers_a_check_and_is_not_doubled():
             assert len(shots.list_shots(data_dir)) == 2 and _imported(data_dir) == [1]
     finally:
         capture.MIN_SHOT_SECONDS = shortest
+
+
+def _live(data_dir, start, began, seconds):
+    """A live record as the app saves it: stamped when the shot ended."""
+    end = start + timedelta(seconds=began + seconds)
+    shots.save_shot(data_dir, "olle", {"timestamp": end.isoformat(), "durationSeconds": seconds})
+
+
+def test_of_two_shots_a_minute_apart_the_missed_one_is_the_one_imported():
+    for recorded, missed in ((1, 2), (2, 1)):
+        httpd, host, data_dir, start = _card_of()
+        begins = {1: 0, 2: 50}
+        httpd.state.card = {i: _card_shot(i, start + timedelta(seconds=b)) for i, b in begins.items()}
+        _live(data_dir, start, begins[recorded], 30)
+        assert card.check_new(host, data_dir, lambda: True) == 1
+        assert _imported(data_dir) == [missed], f"shot {recorded} was the recorded one"
+
+
+def test_a_record_cut_off_mid_shot_is_not_doubled():
+    httpd, host, data_dir, start = _card_of()
+    httpd.state.card = {1: _card_shot(1, start, seconds=60)}
+    _live(data_dir, start, 0, 15)
+    assert card.check_new(host, data_dir, lambda: True) == 0
+
+
+def test_a_stopped_check_does_not_give_a_missed_shot_the_next_ones_record():
+    httpd, host, data_dir, start = _card_of()
+    httpd.state.card = {i: _card_shot(i, start + timedelta(seconds=b))
+                        for i, b in ((1, 0), (2, 50), (3, 900))}
+    _live(data_dir, start, 50, 30)
+    answers = iter([True, True, True])        # the start, the newest, shot 1
+    card.check_new(host, data_dir, lambda: next(answers, False))
+    assert _imported(data_dir) == [1, 3] and _last_id(data_dir) == 1
+
+
+def test_a_shot_starting_during_the_pause_stops_the_read():
+    httpd, host, data_dir, _ = _card_of(1, 2)
+    brewing = threading.Event()
+    threading.Timer(0.1, brewing.set).start()
+    card.READ_PAUSE_S = 0.3
+    try:
+        assert card.check_new(host, data_dir, lambda: not brewing.is_set()) == 0
+    finally:
+        card.READ_PAUSE_S = 0
+    assert _card_reads(httpd) == ["/api/shots/latest"]
+    assert not (data_dir / "state" / "card_import.json").exists()
 
 
 def test_another_website_cannot_give_the_app_commands():
