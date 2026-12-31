@@ -4,6 +4,7 @@ mechanisms. Run directly (`python tests/test_offline.py`) or under pytest.
 
 import contextlib
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -2114,6 +2115,109 @@ def test_the_stored_roast_date_can_be_sent_back():
     assert coffee_input.parse_roast_date("2025-13-03") is None
     coffee = store.record_to_coffee({"name": "Hill Lot", "bagRoastDate": "2026-09-01"})
     assert "bagRoastDate" not in coffee and "roastDate" not in coffee
+
+
+# ── reading bags with Gemini (httpx.post is stubbed; nothing leaves) ────────
+
+_FAKE_KEY = "invented-gemini-key"
+
+
+@contextlib.contextmanager
+def _gemini(status=200, body=None, raises=None, **env):
+    """Only the Gemini key in the environment, and httpx.post answering as told."""
+    from advisor import vision
+
+    env = {"GEMINI_API_KEY": _FAKE_KEY, **env}
+    names = ("GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+             "GAGGIUINO_VISION_PROVIDER", "GAGGIUINO_VISION_MODEL")
+    old_env = {n: os.environ.pop(n) for n in names if n in os.environ}
+    os.environ.update({k: v for k, v in env.items() if v is not None})
+    calls, real = [], vision.httpx.post
+
+    def post(url, **kwargs):
+        calls.append((url, kwargs))
+        if raises:
+            raise raises
+        return httpx.Response(status, json=body or {}, request=httpx.Request("POST", url))
+
+    vision.httpx.post = post
+    try:
+        yield calls
+    finally:
+        vision.httpx.post = real
+        for n in names:
+            os.environ.pop(n, None)
+        os.environ.update(old_env)
+
+
+def test_gemini_reads_a_bag():
+    from advisor import vision
+
+    reply = {"candidates": [{"content": {"parts": [
+        {"text": "Looking at the bag {not json}", "thought": True},
+        {"text": '{"name": "Hill Lot", "process": "Washed", '},
+        {"text": '"roastLevel": "Light", "altitude": "1800 masl"}'}]}}]}
+    with _gemini(body=reply) as calls:
+        fields = vision.extract_coffee_from_image("aW1n", "image/png")
+    assert fields == {"name": "Hill Lot", "process": "washed", "roastLevel": "light",
+                      "altitude": "1800"}
+    ((url, sent),) = calls
+    assert url == ("https://generativelanguage.googleapis.com/v1beta/models/"
+                   "gemini-3.8-flash:generateContent")
+    assert sent["headers"]["x-goog-api-key"] == _FAKE_KEY and _FAKE_KEY not in url
+    assert sent["json"] == {"contents": [{"parts": [
+        {"inline_data": {"mime_type": "image/png", "data": "aW1n"}},
+        {"text": vision._PROMPT}]}]}
+
+
+def test_gemini_failures_are_plain_and_never_carry_the_key():
+    from advisor import vision
+
+    def error(**kw):
+        with _gemini(**kw):
+            try:
+                vision.extract_coffee_from_image("aW1n")
+            except (RuntimeError, ValueError) as exc:
+                assert _FAKE_KEY not in str(exc), exc
+                return str(exc)
+        raise AssertionError(f"no error for {kw}")
+
+    echo = {"error": {"message": f"bad {_FAKE_KEY}"}}
+    assert error(status=429, body=echo) == (
+        "The free Gemini limit is used up for now. Try later or type it in.")
+    refused = "Gemini refused the key. Check GEMINI_API_KEY."
+    assert error(status=400, body={"error": {"message": "API key not valid.",
+                                             "details": [{"reason": "API_KEY_INVALID"}]}}) == refused
+    assert error(status=401, body=echo) == error(status=403, body=echo) == refused
+    assert "400" in error(status=400, body={"error": {"message": "Unable to process image"}})
+    assert "500" in error(status=500, body=echo)
+    assert "reach" in error(raises=httpx.LocalProtocolError(f"Illegal header value {_FAKE_KEY}"))
+    unread = "Gemini couldn't read that photo."
+    for body in ({}, {"candidates": []}, {"candidates": [{"finishReason": "SAFETY"}]},
+                 {"candidates": [{"content": {"parts": [{"text": "hm", "thought": True}]}}]}):
+        assert error(body=body) == unread, body
+    assert "GEMINI_API_KEY" in error(GEMINI_API_KEY=None, GAGGIUINO_VISION_PROVIDER="gemini")
+
+
+def test_which_reader_is_used_and_whether_the_page_can_scan():
+    from advisor import vision
+
+    with _gemini():
+        assert vision._provider() == "gemini" and vision.configured() is True
+    for env, expected in (({"OPENAI_API_KEY": "x"}, "openai"),
+                          ({"ANTHROPIC_API_KEY": "x"}, "anthropic"),
+                          ({"OPENAI_API_KEY": "x", "GAGGIUINO_VISION_PROVIDER": "gemini"}, "gemini")):
+        with _gemini(**env):
+            assert vision._provider() == expected, env
+
+    d = pathlib.Path(tempfile.mkdtemp())
+    with _server(d) as base:
+        real_get = httpx.get
+        for env, can in (({}, True), ({"GEMINI_API_KEY": None}, False),
+                         ({"GEMINI_API_KEY": None, "GAGGIUINO_VISION_PROVIDER": "gemini"}, False)):
+            with _gemini(**env):
+                r = real_get(f"{base}/api/prefs")
+            assert r.json()["canScan"] is can and _FAKE_KEY not in r.text, (env, r.text)
 
 
 if __name__ == "__main__":

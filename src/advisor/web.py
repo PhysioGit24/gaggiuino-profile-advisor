@@ -1974,6 +1974,7 @@ class _Handler(BaseHTTPRequestHandler):
             "maxTemperatureOffsetC": prefs.MAX_TEMPERATURE_OFFSET_C,
             "maxRatioOffset": prefs.MAX_RATIO_OFFSET,
             "summary": prefs.describe(self.data_dir),
+            "canScan": vision.configured(),     # never the key itself
             # Which learned offsets your preference is currently standing in for.
             "supersedesCalibration": [
                 field for field, offset in

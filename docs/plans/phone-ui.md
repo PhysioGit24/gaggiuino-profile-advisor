@@ -84,17 +84,17 @@ Files: `store.py`, `web.py`, `schema/coffee.schema.json`, `tests/test_offline.py
 ### 3. Read bags with Gemini
 Files: `vision.py`, `web.py`, `.env.example`, `compose.yaml`, `tests/test_offline.py`
 
-- [ ] Provider `gemini`, key `GEMINI_API_KEY`, default model `gemini-3.8-flash`.
+- [x] Provider `gemini`, key `GEMINI_API_KEY`, default model `gemini-3.8-flash`.
   `GAGGIUINO_VISION_PROVIDER` still wins; otherwise it is tried after the existing two.
-- [ ] `_call_gemini(model, image_b64, media_type) -> str`: POST
+- [x] `_call_gemini(model, image_b64, media_type) -> str`: POST
   `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`, header
   `x-goog-api-key`, body `contents[0].parts` = `inline_data` {`mime_type`, `data`} then the
   existing prompt. Join the text parts of the first candidate and skip any marked `thought`.
   No candidate raises `RuntimeError("Gemini couldn't read that photo.")`.
-- [ ] 429 becomes "The free Gemini limit is used up for now. Try later or type it in."
+- [x] 429 becomes "The free Gemini limit is used up for now. Try later or type it in."
   400/401/403 for a bad key becomes "Gemini refused the key. Check GEMINI_API_KEY."
-- [ ] `GET /api/prefs` adds `"canScan": bool` (never the key), from `vision.configured()`.
-- [ ] Tests with a stubbed `httpx.post`: request shape, reply to fields, 429, refused key,
+- [x] `GET /api/prefs` adds `"canScan": bool` (never the key), from `vision.configured()`.
+- [x] Tests with a stubbed `httpx.post`: request shape, reply to fields, 429, refused key,
   empty reply, and that no error contains the key.
 
 ### 4. New look and tabs
