@@ -626,6 +626,15 @@ def push_lines(prepared: dict) -> tuple[str, list[str]]:
         changes = plan["diff"]["structural"] + plan["diff"]["params"]
         action = (f"Replaces '{name}' on {host} and selects it." if plan["action"] == "replace" else
                   f"Adds '{name}' to {host} beside '{plan['family'][-1]['name']}' and selects it.")
+        # The diff names only what differs: say the rest of what goes, once.
+        params = prepared.get("params") or {}
+        rest = [f"{_fmt(params[key])}{unit}" for word, key, unit in (
+                    ("temp ", "temperature", "°C"), ("dose ", "doseGrams", "g in"),
+                    ("yield ", "yieldGrams", "g out"))
+                if params.get(key) is not None
+                and not any(c.startswith(word) for c in plan["diff"]["params"])]
+        if rest:
+            action += f" Sends {', '.join(rest)}."
     return action, changes or ["no measurable change"]
 
 

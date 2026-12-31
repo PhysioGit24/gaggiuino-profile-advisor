@@ -891,6 +891,18 @@ def test_a_fix_for_one_bean_leaves_the_recommendation_alone():
         assert name not in fix, f"applyFix must hand openPush its own bean, not touch {name}"
 
 
+def test_the_push_sheet_only_confirms_what_it_showed():
+    from advisor import web
+
+    js = web._PAGE
+    assert "previewed !== pushBody()" in js and "mine !== pushSeq" in js
+    assert "...JSON.parse(sent), rememberFor" in js
+    opening = js[js.index("async function openPush("):js.index("async function refreshPushPreview(")]
+    assert "pushedFromShot = null" in opening and "previewed = null" in opening
+    fix = js[js.index("function applyFix("):js.index("async function assignShot(")]
+    assert fix.index("openPush(s.") < fix.index("pushedFromShot = s.timestamp")
+
+
 def test_the_fast_limit_is_calibrated_on_whole_shot_length():
     from advisor import calibrate
 
@@ -1723,6 +1735,11 @@ def test_the_push_preview_says_replace_or_new_version():
     assert action.startswith("Replaces 'Bean' on m") and len(changes) == len(set(changes))
     assert changes == ["temp 94→93°C"] and not any(c in action for c in changes), "a change is listed once"
     assert machine.push_lines({**prepared, "boundsOk": False}) == ("Nothing will be sent.", [])
+    # Over a profile already there, what the diff leaves out is still said, once.
+    sending = {**prepared, "params": {"temperature": 93.0, "doseGrams": 18, "yieldGrams": 36}}
+    assert machine.push_lines(sending)[0].endswith("selects it. Sends 18g in, 36g out.")
+    same = {**sending, "plan": {**plan, "diff": {"params": [], "structural": []}}}
+    assert machine.push_lines(same)[0].endswith("Sends 93°C, 18g in, 36g out.")
     new = {**prepared, "summary": "temp 93→93°C · yield 36→38g",
            "plan": {**plan, "action": "create"}}
     assert machine.push_lines(new)[1] == ["temp 93°C", "yield 36→38g"]

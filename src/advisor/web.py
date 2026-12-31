@@ -1181,7 +1181,8 @@ function checkOverrides() {
     $(was).textContent = changed ? `recommended ${recommendedParams[key]}` : "";
   }
   $("ovrErr").textContent = problems.length ? problems.join(" · ") : "";
-  $("modalConfirm").disabled = problems.length > 0;
+  // Only what the preview on screen described can be confirmed.
+  $("modalConfirm").disabled = problems.length > 0 || previewed !== pushBody();
   return problems.length === 0;
 }
 ["ovrTemp","ovrDose","ovrYield"].forEach(id => {
@@ -1195,9 +1196,15 @@ function checkOverrides() {
 // `bean` is who the push is for. Passed in rather than read from the page's
 // recommendation, which may be for another bean.
 let pendingBeanId = null;
+// `previewed` is the request whose reply is on screen; `pushSeq` numbers the
+// requests, so a late reply can't fill a sheet opened since.
+let previewed = null, pushSeq = 0;
+const pushBody = () => JSON.stringify({...pending, ...overrideParams()});
 async function openPush(name, source, params, bean) {
   bean = bean || {id: lastSavedId, name: lastCoffeeName, roaster: lastCoffeeRoaster};
   pendingBeanId = bean.id || null;
+  pushedFromShot = null;
+  previewed = null;
   pending = {name, source, coffeeName: bean.name, coffeeRoaster: bean.roaster, ...(params||{})};
   recommendedParams = {...(params || {})};
   $("ovrTemp").value = params && params.temperature != null ? params.temperature : "";
@@ -1207,7 +1214,7 @@ async function openPush(name, source, params, bean) {
   $("ovrRemember").parentElement.style.display = pendingBeanId ? "" : "none";
   $("ovrErr").textContent = "";
   checkOverrides();
-  $("modalResult").innerHTML = ""; $("modalConfirm").disabled = false;
+  $("modalResult").innerHTML = "";
   for (const id of ["modalWillDo", "modalChanges", "modalBounds", "modalProfile"]) $(id).textContent = "";
   sheet("pushSheet", true);
   await refreshPushPreview();
@@ -1216,37 +1223,51 @@ async function openPush(name, source, params, bean) {
 // The dry run. Re-run whenever a number changes, so what's displayed is always
 // what would actually be sent.
 async function refreshPushPreview() {
-  const res = await fetch("/api/apply", {method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({...pending, ...overrideParams(), confirm:false})});
-  const d = await res.json();
-  if (!res.ok) {
+  const mine = ++pushSeq, sent = pushBody();
+  previewed = null; $("modalConfirm").disabled = true;
+  let res, d;
+  try {
+    res = await fetch("/api/apply", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({...JSON.parse(sent), confirm:false})});
+    d = await res.json();
+  } catch (e) { d = {error: "Couldn't load the preview. Nothing was sent."}; }
+  if (mine !== pushSeq) return;
+  if (!res || !res.ok || d.error) {
     $("modalWillDo").textContent = d.error || "Could not load that profile.";
-    $("modalProfile").textContent = ""; $("modalChanges").textContent = ""; $("modalBounds").textContent = ""; $("modalConfirm").disabled = true;
+    $("modalProfile").textContent = ""; $("modalChanges").textContent = ""; $("modalBounds").textContent = "";
   } else {
     $("modalWillDo").textContent = d.action;
     $("modalChanges").innerHTML = d.changes.map(c => `<li>${esc(c)}</li>`).join("");
     $("modalBounds").className = `banner${d.boundsOk ? "" : " bad"}`;
     $("modalBounds").textContent = d.bounds;
     $("modalProfile").textContent = JSON.stringify(d.profile, null, 2);
-    if (!d.boundsOk || d.canPush === false) $("modalConfirm").disabled = true;
+    if (d.boundsOk && d.canPush !== false) previewed = sent;
   }
+  checkOverrides();
 }
 $("modalConfirm").onclick = async () => {
   if (!checkOverrides()) return;
-  $("modalConfirm").disabled = true;
+  const sent = previewed, mine = pushSeq, shot = pushedFromShot;
+  if (!sent || sent !== pushBody()) return;
+  previewed = null; $("modalConfirm").disabled = true;
   const remember = $("ovrRemember").checked ? pendingBeanId : null;
-  const res = await fetch("/api/apply", {method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({...pending, ...overrideParams(), rememberFor: remember, confirm:true})});
-  const d = await res.json();
-  $("modalResult").innerHTML = `<pre class="${res.ok ? "" : "err"}" style="white-space:pre-wrap"
-    dir="auto">${esc(d.message || d.error || "")}</pre>`;
+  let res, d;
+  try {
+    res = await fetch("/api/apply", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({...JSON.parse(sent), rememberFor: remember, confirm:true})});
+    d = await res.json();
+  } catch (e) { d = {error: "No answer from the app. Check the machine's profiles before trying again."}; }
+  const ok = res && res.ok, said = d.message || d.error || "";
+  // Another push may be on the sheet by now: say it without filling that one.
+  if (mine !== pushSeq) alert(said);
+  else $("modalResult").innerHTML = `<pre class="${ok ? "" : "err"}" style="white-space:pre-wrap"
+    dir="auto">${esc(said)}</pre>`;
   // Pushing the change is deciding. File the shot it came from.
-  if (res.ok && pushedFromShot) { markHandled(pushedFromShot); pushedFromShot = null; }
+  if (ok && shot) markHandled(shot);
   refresh();
   loadMachineProfiles();   // the machine's profile list just changed
 };
 
-// ── scan a bag ──────────────────────────────────────────────────────────
 function scaleAndEncode(file) {
   return new Promise((resolve, reject) => {
     const rd = new FileReader();
@@ -1955,13 +1976,13 @@ async function rateShot(scope, s, btn) {
 function applyFix(s) {
   const sug = s.diagnosis && s.diagnosis.suggested;
   if (!sug || !s.profileName) return;
-  pushedFromShot = s.timestamp;
   // The bean's full name, so the fix replaces its profile instead of adding one
   // that has lost the roaster.
   const c = savedCoffees.find(x => x.id === s.coffeeId);
   openPush(s.profileName, s.profileSource || "community",
            {temperature: sug.temperature, yieldGrams: sug.yieldGrams},
            c ? {id: c.id, name: c.name, roaster: c.roaster || ""} : {name: s.coffeeName || "", roaster: ""});
+  pushedFromShot = s.timestamp;   // after openPush, which clears it
 }
 
 async function assignShot(ts, id) {
