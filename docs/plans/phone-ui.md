@@ -71,14 +71,14 @@ Files: `shots.py`, `web.py`, `tests/test_offline.py`
 ### 2. Save a coffee without asking for a recommendation
 Files: `store.py`, `web.py`, `schema/coffee.schema.json`, `tests/test_offline.py`
 
-- [ ] Move the form parsing in `_handle_recommend` to `_coffee_from_form(form) -> dict`;
+- [x] Move the form parsing in `_handle_recommend` to `_coffee_from_form(form) -> dict`;
   both routes use it.
-- [ ] `POST /api/coffees/save` takes the same form fields and returns `{"id", "existed",
+- [x] `POST /api/coffees/save` takes the same form fields and returns `{"id", "existed",
   "coffees"}`. No name or no roast level gives 400 with a sentence saying which.
-- [ ] Optional `bagRoastDate` (ISO date) is stored when the form has a roast date.
+- [x] Optional `bagRoastDate` (ISO date) is stored when the form has a roast date.
   `roastDate` stays unstored. The coffee page sends it back as `roastDate` when it asks for
   a recommendation. Old files without it stay readable.
-- [ ] Tests: save then list; the same coffee again merges and keeps pinned settings;
+- [x] Tests: save then list; the same coffee again merges and keeps pinned settings;
   a request from another site is refused.
 
 ### 3. Read bags with Gemini

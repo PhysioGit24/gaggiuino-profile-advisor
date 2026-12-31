@@ -2069,5 +2069,52 @@ def test_shots_at_the_same_moment_are_not_split_between_pages():
     assert len(shots.page(d, first["shots"][-1]["timestamp"])["shots"]) == 1
 
 
+# ── saving a coffee on its own ──────────────────────────────────────────────
+
+
+def test_a_coffee_is_saved_without_a_recommendation():
+    d = pathlib.Path(tempfile.mkdtemp())
+    form = {"name": "Hill Lot", "roaster": "Invented Roasters", "roastLevel": "light",
+            "process": "wash", "roastDate": "2026-09-01", "altitude": "1800-1900"}
+    with _server(d) as base:
+        def save(body, **headers):
+            return httpx.post(f"{base}/api/coffees/save", json=body, headers=headers)
+
+        r = save(form)
+        assert r.status_code == 200, r.text
+        assert r.json()["existed"] is False
+        assert r.json()["coffees"] == httpx.get(f"{base}/api/coffees").json()["coffees"]
+        (saved,) = r.json()["coffees"]
+        assert saved["id"] == r.json()["id"] == store.record_slug("Hill Lot", "Invented Roasters")
+        assert saved["bagRoastDate"] == "2026-09-01" and "roastDate" not in saved
+        assert saved["process"] == "washed" and saved["altitudeMeters"]["max"] == 1900
+
+        path = d / "coffees" / f"{saved['id']}.json"
+        path.write_text(json.dumps({**saved, "preferredRatio": "1:2.5"}))
+        r = save({"name": "Hill Lot", "roaster": "Invented Roasters", "roastLevel": "medium",
+                  "variety": "Bourbon"})
+        (merged,) = r.json()["coffees"]
+        assert r.json()["existed"] is True
+        assert (merged["preferredRatio"], merged["bagRoastDate"], merged["roastLevel"],
+                merged["variety"]) == ("1:2.5", "2026-09-01", "medium", "Bourbon")
+
+        for body, word in (({"roastLevel": "light"}, "name"), ({"name": "  "}, "name"),
+                           ({"name": "Other"}, "roast level"),
+                           ({"name": "Other", "roastLevel": "burnt"}, "roast level")):
+            r = save(body)
+            assert r.status_code == 400 and word in r.json()["error"], (body, r.text)
+        assert save({**form, "name": "Theirs"}, Origin="http://evil.example").status_code == 403
+        assert len(store.list_coffees(d)) == 1
+
+
+def test_the_stored_roast_date_can_be_sent_back():
+    from advisor import coffee_input
+
+    assert coffee_input.parse_roast_date("2025-02-03") == "2025-02-03"
+    assert coffee_input.parse_roast_date("2025-13-03") is None
+    coffee = store.record_to_coffee({"name": "Hill Lot", "bagRoastDate": "2026-09-01"})
+    assert "bagRoastDate" not in coffee and "roastDate" not in coffee
+
+
 if __name__ == "__main__":
     sys.exit(0 if _run() else 1)

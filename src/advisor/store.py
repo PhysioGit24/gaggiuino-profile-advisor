@@ -2,8 +2,9 @@
 
 One file per bean under data/coffees/, keyed by a slug of name (+ roaster). We
 store the bean's *identity* (the stable attributes) and deliberately drop the
-per-bag roast date, since freshness changes every time you buy the bag — the
-caller re-asks the roast date on reuse. Stays within the project's "plain JSON,
+per-bag `roastDate`, since freshness changes every time you buy the bag. The last
+one given is kept as `bagRoastDate`, which only a caller that shows it sends back;
+the CLI re-asks on reuse. Stays within the project's "plain JSON,
 no database" convention (CLAUDE.md).
 """
 
@@ -63,6 +64,8 @@ def save_coffee(data_dir: pathlib.Path, coffee: dict[str, Any]) -> pathlib.Path 
 
     record = {k: v for k, v in coffee.items() if k not in _TRANSIENT}
     record["id"] = slug
+    if coffee.get("roastDate"):
+        record["bagRoastDate"] = coffee["roastDate"]
 
     path = _dir(data_dir) / f"{slug}.json"
     if path.exists():
@@ -200,7 +203,7 @@ def record_to_coffee(record: dict[str, Any], roast_date: str | None = None) -> d
     Reattaches a fresh roast date (if given) and a date-tagged id; drops store-only
     bookkeeping fields.
     """
-    coffee = {k: v for k, v in record.items() if k not in {"savedAt", "file"}}
+    coffee = {k: v for k, v in record.items() if k not in {"savedAt", "file", "bagRoastDate"}}
     name = coffee.get("name", "")
     roaster = coffee.get("roaster", "")
     date_tag = roast_date or clock.date_tag()

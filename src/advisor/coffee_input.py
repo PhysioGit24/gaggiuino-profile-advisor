@@ -29,12 +29,17 @@ def match_process(raw: str) -> str | None:
 def parse_roast_date(raw: str) -> str | None:
     """Parse a DD-MM (or DD/MM) roast date into an ISO date string.
 
-    The year is inferred: current year, or the previous year if that date would
+    A full ISO date (a saved bag's) is taken as it is. Without one, the year is inferred: current year, or the previous year if that date would
     be in the future. Returns None if the input is empty or unparseable.
     """
     raw = (raw or "").strip()
     if not raw:
         return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        try:
+            return datetime.fromisoformat(raw).strftime("%Y-%m-%d")
+        except ValueError:
+            return None
     parts = re.split(r"[-/]", raw)
     if len(parts) != 2:
         return None

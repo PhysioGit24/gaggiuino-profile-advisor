@@ -1703,6 +1703,23 @@ def _grind_updates(body: dict) -> dict:
     return updates
 
 
+def _coffee_from_form(form: dict) -> dict:
+    """The coffee form as a coffee dict. Raises ValueError without a roast level."""
+    return coffee_input.build_coffee(
+        roast_level=form.get("roastLevel", ""),
+        name=form.get("name", ""),
+        roaster=form.get("roaster", ""),
+        area=form.get("area", ""),
+        altitude=coffee_input.parse_altitude(form.get("altitude", "")),
+        variety=form.get("variety", ""),
+        process=coffee_input.match_process(form.get("process", "")),
+        roast_date=coffee_input.parse_roast_date(form.get("roastDate", "")),
+        notes=form.get("notes", ""),
+        is_blend=bool(form.get("isBlend")),
+        robusta_percent=coffee_input.parse_percent(form.get("robustaPercent", "")),
+    )
+
+
 class _Handler(BaseHTTPRequestHandler):
     data_dir: pathlib.Path
     machine_host: str
@@ -1769,6 +1786,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._handle_recommend()
             elif self.path == "/api/apply":
                 self._handle_apply()
+            elif self.path == "/api/coffees/save":
+                self._handle_coffee_save()
             elif self.path == "/api/coffees/delete":
                 self._handle_coffee_delete()
             elif self.path == "/api/extract":
@@ -1813,19 +1832,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._touch_power()
         form = self._read_json()
         try:
-            coffee = coffee_input.build_coffee(
-                roast_level=form.get("roastLevel", ""),
-                name=form.get("name", ""),
-                roaster=form.get("roaster", ""),
-                area=form.get("area", ""),
-                altitude=coffee_input.parse_altitude(form.get("altitude", "")),
-                variety=form.get("variety", ""),
-                process=coffee_input.match_process(form.get("process", "")),
-                roast_date=coffee_input.parse_roast_date(form.get("roastDate", "")),
-                notes=form.get("notes", ""),
-                is_blend=bool(form.get("isBlend")),
-                robusta_percent=coffee_input.parse_percent(form.get("robustaPercent", "")),
-            )
+            coffee = _coffee_from_form(form)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, status=400)
             return
@@ -1847,6 +1854,24 @@ class _Handler(BaseHTTPRequestHandler):
         if rec.get("generated"):
             machine.save_generated_profile(self.data_dir, rec["generated"]["profile"])
         self._send_json({"coffee": coffee, "recommendation": rec, "savedCoffeeId": saved_id})
+
+    def _handle_coffee_save(self):
+        """Add a coffee to the list, or merge into it, with no recommendation."""
+        form = self._read_json()
+        error = None
+        if not str(form.get("name") or "").strip():
+            error = "Give the coffee a name."
+        elif str(form.get("roastLevel") or "").strip().lower() not in coffee_input.VALID_ROAST_LEVELS:
+            error = "Pick a roast level."
+        if error:
+            self._send_json({"error": error}, status=400)
+            return
+        coffee = _coffee_from_form(form)
+        slug = store.record_slug(coffee["name"], coffee.get("roaster", ""))
+        existed = (self.data_dir / "coffees" / f"{slug}.json").exists()
+        store.save_coffee(self.data_dir, coffee)
+        self._send_json({"id": slug, "existed": existed,
+                         "coffees": store.list_coffees(self.data_dir)})
 
     def _handle_coffee_delete(self):
         body = self._read_json()
