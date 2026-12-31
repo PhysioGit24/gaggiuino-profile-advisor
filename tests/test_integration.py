@@ -700,6 +700,140 @@ def test_card_shots_are_read_one_at_a_time_on_new_connections():
     assert all(m == "GET" and c == "close" for m, _, c in httpd.state.requests), httpd.state.requests
 
 
+def _card_of(*ids):
+    """A mock whose card holds shots `ids`, ten minutes apart, and an empty log."""
+    capture.MIN_SHOT_SECONDS = 5.0
+    httpd, host = mock_gaggiuino.start_in_thread()
+    start = clock.now() - timedelta(days=1)
+    httpd.state.card = {i: _card_shot(i, start + timedelta(minutes=10 * i)) for i in ids}
+    return httpd, host, pathlib.Path(tempfile.mkdtemp()), start
+
+
+def _imported(data_dir):
+    return sorted(s["machineShotId"] for s in shots.list_shots(data_dir) if "machineShotId" in s)
+
+
+def _last_id(data_dir):
+    return json.loads((data_dir / "state" / "card_import.json").read_text())["lastId"]
+
+
+def _opened(httpd):
+    """The shot ids read since the last call."""
+    ids = [int(p.rsplit("/", 1)[-1]) for _, p, _ in httpd.state.requests
+           if p.startswith("/api/shots/") and not p.endswith("latest")]
+    httpd.state.requests.clear()
+    return ids
+
+
+def _card_error(host, data_dir):
+    try:
+        card.check_new(host, data_dir, lambda: True)
+    except card.CardError:
+        return
+    raise AssertionError("an unreadable card passed")
+
+
+def test_a_check_saves_only_what_was_missed_and_then_reads_nothing():
+    httpd, host, data_dir, start = _card_of(1, 2, 3)
+    seen = start + timedelta(minutes=20, seconds=30)
+    shots.save_shot(data_dir, "olle", {"timestamp": seen.isoformat(), "durationSeconds": 30.0})
+    assert card.check_new(host, data_dir, lambda: True) == 2
+    assert _imported(data_dir) == [1, 3] and _last_id(data_dir) == 3
+    assert {m for m, _, _ in httpd.state.requests} == {"GET"}
+    _opened(httpd)
+    assert card.check_new(host, data_dir, lambda: True) == 0
+    assert _opened(httpd) == []
+
+
+def test_a_check_leaves_the_card_alone_when_it_may_not_read():
+    httpd, host, data_dir, _ = _card_of(1)
+    assert card.check_new(host, data_dir, lambda: False) == 0
+    assert httpd.state.requests == []
+
+
+def test_a_deleted_shot_is_passed_over():
+    httpd, host, data_dir, _ = _card_of(1, 3)
+    assert card.check_new(host, data_dir, lambda: True) == 2
+    assert _imported(data_dir) == [1, 3] and _last_id(data_dir) == 3
+    assert _opened(httpd) == [3, 1, 2, 3], "newest first, and again after a 404"
+
+
+def test_an_unreadable_card_is_an_error_and_remembers_nothing():
+    httpd, host, data_dir, _ = _card_of(1, 2)
+    httpd.state.card_reads_left = 0
+    _card_error(host, data_dir)
+    assert shots.list_shots(data_dir) == []
+    assert not (data_dir / "state" / "card_import.json").exists()
+
+
+def test_a_card_dropping_out_partway_is_finished_by_the_next_check():
+    httpd, host, data_dir, _ = _card_of(1, 2, 3, 4)
+    httpd.state.card_reads_left = 2          # the newest and shot 1
+    _card_error(host, data_dir)
+    assert _imported(data_dir) == [1, 4] and _last_id(data_dir) == 1
+    httpd.state.card_reads_left = None
+    assert card.check_new(host, data_dir, lambda: True) == 2
+    assert _imported(data_dir) == [1, 2, 3, 4] and _last_id(data_dir) == 4
+
+
+def test_a_timeout_partway_keeps_what_was_read():
+    httpd, host, data_dir, _ = _card_of(1, 2, 3)
+    real = card._get
+
+    def stalls(client, host, path):
+        if path == "2":
+            raise httpx.ReadTimeout("card stalled")
+        return real(client, host, path)
+
+    card._get = stalls
+    try:
+        card.check_new(host, data_dir, lambda: True)
+    except httpx.ReadTimeout:
+        pass
+    else:
+        raise AssertionError("the timeout was swallowed")
+    finally:
+        card._get = real
+    assert _imported(data_dir) == [1, 3] and _last_id(data_dir) == 1
+
+
+def test_a_replaced_card_is_read_from_the_start():
+    httpd, host, data_dir, start = _card_of(1, 2, 3)
+    assert card.check_new(host, data_dir, lambda: True) == 3
+    httpd.state.card = {}                                   # wiped
+    assert card.check_new(host, data_dir, lambda: True) == 0
+    assert _last_id(data_dir) == 0
+    httpd.state.card = {i: _card_shot(i, start + timedelta(hours=2 + i)) for i in (1, 2)}
+    assert card.check_new(host, data_dir, lambda: True) == 2
+    assert _last_id(data_dir) == 2 and len(shots.list_shots(data_dir)) == 5
+
+
+def test_a_check_stopped_for_a_shot_resumes_later():
+    httpd, host, data_dir, _ = _card_of(1, 2, 3, 4)
+    answers = iter([True, True])             # the start, then shot 1
+    assert card.check_new(host, data_dir, lambda: next(answers, False)) == 2
+    assert _opened(httpd) == [4, 1] and _last_id(data_dir) == 1
+    assert card.check_new(host, data_dir, lambda: True) == 2
+    assert _imported(data_dir) == [1, 2, 3, 4]
+
+
+def test_a_shot_in_an_unknown_format_does_not_block_the_others():
+    httpd, host, data_dir, _ = _card_of(1, 2, 3)
+    httpd.state.card[2] = {"id": 2, "unexpected": True}
+    assert card.check_new(host, data_dir, lambda: True) == 2
+    assert _imported(data_dir) == [1, 3] and _last_id(data_dir) == 3
+
+
+def test_a_missed_shot_right_after_an_already_checked_one_is_not_lost():
+    httpd, host, data_dir, start = _card_of(1)
+    seen = start + timedelta(minutes=10, seconds=30)
+    shots.save_shot(data_dir, "olle", {"timestamp": seen.isoformat(), "durationSeconds": 30.0})
+    assert card.check_new(host, data_dir, lambda: True) == 0
+    httpd.state.card[2] = _card_shot(2, start + timedelta(minutes=11, seconds=15))
+    assert card.check_new(host, data_dir, lambda: True) == 1
+    assert _imported(data_dir) == [2]
+
+
 def test_another_website_cannot_give_the_app_commands():
     """Any page open in a browser on this network can POST here. With no login,
     where the request came from is the only thing separating it from you."""

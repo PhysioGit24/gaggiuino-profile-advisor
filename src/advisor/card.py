@@ -23,14 +23,18 @@ proof that the shots can be read: scan() says so instead of reporting an empty
 card.
 """
 
+import json
+import logging
 import pathlib
 import time
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
-from advisor import capture, clock, diagnose, pour, shots
+from advisor import capture, clock, diagnose, jsonfile, pour, shots
+
+log = logging.getLogger(__name__)
 
 SOURCE = "memoryCard"
 TIMEOUT_S = 10.0
@@ -200,3 +204,83 @@ def save_new(data_dir: pathlib.Path, found: list[dict[str, Any]]) -> int:
         diagnose.attach(data_dir, shot, None)
         shots.save_shot(data_dir, None, shot)
     return len(new)
+
+
+def check_new(host: str, data_dir: pathlib.Path, may_read: Callable[[], bool]) -> int:
+    """Read the shots newer than the last check's, save the ones live capture
+    lacks and return how many. `may_read` is asked before reading, so a check
+    gives way to a shot being pulled.
+
+    "lastId" never passes a shot that wasn't read, unless it was confirmed
+    deleted (404 while the newest still opens) or had an unknown format.
+    """
+    if not may_read():
+        return 0
+    state = data_dir / "state" / "card_import.json"
+    try:
+        doc = json.loads(state.read_text(encoding="utf-8"))
+        last, claimed = int(doc["lastId"]), set(doc.get("claimed") or [])
+    except (OSError, ValueError, KeyError, TypeError):
+        last, claimed = 0, set()
+
+    read: dict[int, Any] = {}  # id -> the answer, None for a 404
+    confirmed, failure = False, None
+    with httpx.Client(timeout=TIMEOUT_S) as client:
+        def open_shot(shot_id: int) -> Any:
+            try:
+                return _get(client, host, str(shot_id))
+            except ValueError:
+                return {}  # not JSON: an unknown format
+
+        newest = latest_id(client, host)
+        if newest < last:  # the card was replaced or wiped
+            last, claimed = 0, set()
+            jsonfile.write(state, {"lastId": 0, "claimed": []})
+        if newest == last:
+            return 0
+        read[newest] = open_shot(newest)
+        if read[newest] is None:
+            raise CardError(f"the machine counts {newest} saved shots but couldn't open the newest")
+        try:
+            for shot_id in range(last + 1, newest):
+                if not may_read():
+                    break
+                read[shot_id] = open_shot(shot_id)
+            if None in read.values() and may_read():
+                # Still opens: the 404s were deleted shots. Doesn't: the card dropped out.
+                confirmed = open_shot(newest) is not None
+                if not confirmed:
+                    failure = CardError("the card stopped answering partway through")
+        except httpx.HTTPError as exc:
+            failure = exc
+
+    through = last
+    while through + 1 in read and (read[through + 1] is not None or confirmed):
+        through += 1
+
+    found = []  # newest first, as save_new expects
+    for shot_id in sorted(read, reverse=True):
+        raw = read[shot_id]
+        if raw is None:
+            continue
+        try:
+            shot = to_shot(raw)
+            found.append({"id": shot_id, "status": _status(raw, shot), "shot": shot})
+        except Exception as exc:  # one odd shot must not block the later ones
+            log.warning("Skipped card shot %d: not in the expected format (%r)", shot_id, exc)
+
+    # A record that already answered for an earlier check's shot can't also
+    # answer for a missed one pulled right after it.
+    recorded = [r for r in shots.list_shots(data_dir) if r.get("timestamp") not in claimed]
+    matches = match_recorded([f["shot"] for f in found], recorded)
+    for i, f in enumerate(found):
+        if i in matches and f["status"] == "new":
+            f["status"] = "have"
+        if f["id"] <= through and (i in matches or f["status"] == "new"):
+            claimed.add(matches.get(i, f["shot"]).get("timestamp"))
+    saved = save_new(data_dir, found)
+    # Saved before remembered: after a crash here the next check finds them recorded.
+    jsonfile.write(state, {"lastId": through, "claimed": sorted(claimed)[-20:]})
+    if failure:
+        raise failure
+    return saved

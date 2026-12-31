@@ -44,7 +44,7 @@ Files: `src/advisor/card.py`, `tests/test_integration.py`
 
 ### 2. One automatic check
 Files: `src/advisor/card.py`, `tests/test_integration.py`
-- [ ] `check_new(host, data_dir, may_read: Callable[[], bool]) -> int`, returning how many it saved:
+- [x] `check_new(host, data_dir, may_read: Callable[[], bool]) -> int`, returning how many it saved:
   1. Return 0 unless `may_read()`. Read `latest`. Last id dealt with comes from
      `data/state/card_import.json` `{"lastId": 45}`; missing or damaged means 0. If `latest` is
      lower than it, the card was replaced or wiped: start again from 0.
@@ -58,6 +58,8 @@ Files: `src/advisor/card.py`, `tests/test_integration.py`
      between them is harmless, because the next check finds the shots already recorded.
   7. A timeout partway keeps what was read, moves `lastId` only past that, and raises.
   8. A shot in an unknown format is logged and skipped. It must not block later ones.
+- [x] `card_import.json` also keeps `claimed` (times of records already matched), so a shot
+      missed right after a checked one is not mistaken for it.
 - Tests: fills only the missed shot; a second check opens no shot; a deleted id is passed over; a
   dropout partway keeps `lastId` and the next check finishes with no duplicates; a lower `latest`
   starts over; `may_read` turning false stops and resumes later; a bad shot doesn't block; the
