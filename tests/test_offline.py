@@ -2220,5 +2220,18 @@ def test_which_reader_is_used_and_whether_the_page_can_scan():
             assert r.json()["canScan"] is can and _FAKE_KEY not in r.text, (env, r.text)
 
 
+def test_a_rebound_domain_cannot_read_the_data():
+    d = pathlib.Path(tempfile.mkdtemp())
+    with _server(d) as base:
+        port = base.rsplit(":", 1)[1]
+        for path in ("/api/shots", "/api/coffees", "/api/shots?before=2026-09-19T10:00:00"):
+            r = httpx.get(base + path, headers={"Host": "evil.example"})
+            assert r.status_code == 403 and "evil.example" in r.json()["error"], (path, r.text)
+            for host in (f"127.0.0.1:{port}", "slimpad"):
+                r = httpx.get(base + path, headers={"Host": host})
+                assert r.status_code == 200, (path, host, r.text)
+        assert httpx.get(base + "/", headers={"Host": "evil.example"}).status_code == 200
+
+
 if __name__ == "__main__":
     sys.exit(0 if _run() else 1)

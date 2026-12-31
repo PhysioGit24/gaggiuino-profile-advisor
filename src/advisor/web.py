@@ -8,7 +8,8 @@ the machine (dry run). Pushing requires an explicit button, shows the exact
 profile that would be sent plus a bounds check, and only sends after a second
 explicit confirm — the same "print the diff, ask, then push" contract.
 
-There is no login, so every POST is checked for where it came from: see `refusal`.
+There is no login, so every POST and every /api/ read is checked for where it came
+from: see `refusal`.
 
 After a shot the page asks one question, better, same or worse than the last
 one; rating and notes are under "More".
@@ -1661,11 +1662,13 @@ def _is_local_name(host: str) -> bool:
 
 
 def refusal(headers) -> str | None:
-    """Why a command must not run, or None if it may.
+    """Why a command or a data read must not run, or None if it may.
 
     There is no login: being on the network is the permission. But a browser on
     the network also runs other people's pages, and any of them can send a POST
     here. Without this, a web page could push a profile or switch a boiler on.
+    A GET under /api/ is checked too: a domain rebound to this box could
+    otherwise read the coffees and shots.
 
     A request with no Origin and no Sec-Fetch-Site didn't come from a browser
     page (curl, a script), so it is judged on Host alone.
@@ -1746,7 +1749,18 @@ class _Handler(BaseHTTPRequestHandler):
             raise ValueError("Request body too large.")
         return json.loads(self.rfile.read(length).decode("utf-8"))
 
+    def _refused(self) -> bool:
+        """Answer 403 and say so when `refusal` objects."""
+        why = refusal(self.headers)
+        if why:
+            log.warning("%s (%s from %s)", why, self.path, self.address_string())
+            self.close_connection = True      # any body is left unread
+            self._send_json({"error": why}, status=403)
+        return bool(why)
+
     def do_GET(self):
+        if self.path.startswith("/api/") and self._refused():
+            return
         if self.path in ("/", "/index.html"):
             body = _PAGE.encode("utf-8")
             self.send_response(200)
@@ -1775,11 +1789,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        why = refusal(self.headers)
-        if why:
-            log.warning("%s (%s from %s)", why, self.path, self.address_string())
-            self.close_connection = True      # the body is left unread
-            self._send_json({"error": why}, status=403)
+        if self._refused():
             return
         try:
             if self.path == "/api/recommend":

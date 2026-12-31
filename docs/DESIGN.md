@@ -37,7 +37,7 @@ flowchart LR
 **Trust boundaries.** The machine is on the local network and unauthenticated — any
 LAN device that can reach the web server can also trigger a push (an accepted,
 documented trade-off; see §8). Other websites open in a browser on the LAN can't: every
-POST is checked for its origin and host (`web.refusal`). The vision API is the only place user content leaves
+POST and every `/api/` GET is checked for its origin and host (`web.refusal`). The vision API is the only place user content leaves
 the network, and only when the user explicitly scans a photo.
 
 ---
