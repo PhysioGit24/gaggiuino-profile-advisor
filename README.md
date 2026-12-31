@@ -464,7 +464,8 @@ The yield is read from the pour itself, so the cup's weight before the tare and 
 cup being lifted off don't count.
 
 With a memory card in the machine, the web UI also fills gaps by itself. Once the
-machine has been on and idle for a minute after the app starts or reconnects, it
+machine has been on and idle for a minute after the app starts, reconnects or
+records a shot, it
 reads the shots saved since its last check and saves the ones live capture missed,
 as *unassigned*. It reads them one at a time, never while a shot is running. If the
 card can't be read, the page says so and live capture carries on as before. The

@@ -251,11 +251,14 @@ def check_new(host: str, data_dir: pathlib.Path, may_read: Callable[[], bool]) -
         if newest < last:  # the card was replaced or wiped
             last, claimed = 0, set()
             jsonfile.write(state, {"lastId": 0, "claimed": []})
-        if newest == last:
+        if newest == 0:
             return 0
+        # Opened even with nothing new: a card that stopped saving never counts higher.
         read[newest] = open_shot(newest)
         if read[newest] is None:
             raise CardError(f"the machine counts {newest} saved shots but couldn't open the newest")
+        if newest == last:
+            return 0
         try:
             for shot_id in range(last + 1, newest):
                 if not may_read():
@@ -304,8 +307,8 @@ def check_new(host: str, data_dir: pathlib.Path, may_read: Callable[[], bool]) -
 
 
 class AutoImport:
-    """Runs check_new by itself: once at start and after each reconnect, when
-    the machine has sat idle for a while."""
+    """Runs check_new by itself: at start, after each reconnect and after each
+    shot live capture saves, once the machine has sat idle for a while."""
 
     def __init__(self, watcher: "capture.Watcher", settle_s: float = SETTLE_S,
                  min_gap_s: float = MIN_GAP_S, tick_s: float = 1.0) -> None:
@@ -327,12 +330,13 @@ class AutoImport:
         return self._warning
 
     def _run(self) -> None:
-        connection = idle_since = checked_at = failure = None
+        seen = idle_since = checked_at = failure = None
         due, tries = True, 0
         while not self._stop.is_set():
             try:
-                if self.watcher.connections != connection:
-                    connection, due, tries = self.watcher.connections, True, 0
+                events = (self.watcher.connections, self.watcher.saves)
+                if events != seen:
+                    seen, due, tries = events, True, 0
                 now = time.monotonic()
                 if not self.watcher.idle():
                     idle_since = None

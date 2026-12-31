@@ -735,7 +735,7 @@ def _card_error(host, data_dir):
     raise AssertionError("an unreadable card passed")
 
 
-def test_a_check_saves_only_what_was_missed_and_then_reads_nothing():
+def test_a_check_saves_only_what_was_missed_and_then_opens_only_the_newest():
     httpd, host, data_dir, start = _card_of(1, 2, 3)
     seen = start + timedelta(minutes=20, seconds=30)
     shots.save_shot(data_dir, "olle", {"timestamp": seen.isoformat(), "durationSeconds": 30.0})
@@ -744,7 +744,7 @@ def test_a_check_saves_only_what_was_missed_and_then_reads_nothing():
     assert {m for m, _, _ in httpd.state.requests} == {"GET"}
     _opened(httpd)
     assert card.check_new(host, data_dir, lambda: True) == 0
-    assert _opened(httpd) == []
+    assert _opened(httpd) == [3]
 
 
 def test_a_check_leaves_the_card_alone_when_it_may_not_read():
@@ -997,6 +997,41 @@ def test_the_page_is_told_when_the_card_cannot_be_read():
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_a_card_that_stops_saving_warns_until_the_newest_opens_again():
+    httpd, host, data_dir, _ = _card_of(1, 2)
+    assert card.check_new(host, data_dir, lambda: True) == 2
+    _opened(httpd)
+    httpd.state.card_reads_left = 0                           # nothing new, and unreadable
+    with _auto_import(host, data_dir) as (watcher, auto):
+        _until(lambda: auto.warning())
+        assert _last_id(data_dir) == 2
+        _until(lambda: len(_card_reads(httpd)) == 6)          # three tries
+        _opened(httpd)
+        httpd.state.card_reads_left = None
+        watcher.set_host(host)
+        _until(lambda: auto.warning() is None)
+        time.sleep(0.3)
+        assert _opened(httpd) == [2], "exactly one shot read"
+
+
+def test_a_shot_recorded_live_triggers_a_check_and_is_not_doubled():
+    httpd, host, data_dir, _ = _card_of(1)
+    shortest, capture.MIN_SHOT_SECONDS = capture.MIN_SHOT_SECONDS, 0.3
+    try:
+        with _auto_import(host, data_dir):
+            _until(lambda: _imported(data_dir) == [1])
+            httpd.state.card[2] = _card_shot(2, clock.now())  # the card's copy of the next shot
+            _opened(httpd)
+            time.sleep(0.4)
+            assert _card_reads(httpd) == [], "no check was due yet"
+            httpd.state.arm_brew()
+            _until(lambda: (data_dir / "state" / "card_import.json").exists()
+                   and _last_id(data_dir) == 2)
+            assert len(shots.list_shots(data_dir)) == 2 and _imported(data_dir) == [1]
+    finally:
+        capture.MIN_SHOT_SECONDS = shortest
 
 
 def test_another_website_cannot_give_the_app_commands():

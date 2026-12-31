@@ -8,7 +8,7 @@ from the machine's SD card by itself. When the card is down, live capture carrie
 the page says the card can't be read.
 
 **How:** `card.AutoImport`, a background thread started by `serve`, checks the card once the
-machine has been online and idle for a minute after the app starts or the machine reconnects. It
+machine has been online and idle for a minute after the app starts, the machine reconnects or a shot is recorded. It
 reads only shots newer than the last one it dealt with, saves the ones live capture lacks, and
 remembers how far it got.
 
@@ -48,7 +48,8 @@ Files: `src/advisor/card.py`, `tests/test_integration.py`
   1. Return 0 unless `may_read()`. Read `latest`. Last id dealt with comes from
      `data/state/card_import.json` `{"lastId": 45}`; missing or damaged means 0. If `latest` is
      lower than it, the card was replaced or wiped: start again from 0.
-  2. Nothing newer: return 0 without opening a shot.
+  2. No shots at all: return 0. Nothing newer: still open the newest (step 3), then return 0, so a
+     card that stopped saving is noticed.
   3. Open the newest shot first. 404: raise `CardError` (unreadable), remember nothing new.
   4. Read the rest oldest first, asking `may_read()` before each. If it says no, stop there.
   5. If any was a 404, open the newest again. Still opens: they were deleted, move on. Doesn't:
@@ -70,9 +71,10 @@ Files: `src/advisor/card.py`, `src/advisor/capture.py`, `src/advisor/web.py`, `t
 - [x] `Watcher.idle() -> bool`: online, no shot being recorded, brew switch and steam off, and no
       finished shot still waiting to be saved (otherwise the card's copy would be a duplicate).
 - [x] `card.AutoImport(watcher)` with `start()`, `stop()` and `warning() -> dict | None`. A check is
-      due at start and each time the watcher goes from offline to online. It runs once `idle()` has
+      due at start, each time the watcher goes from offline to online, and after live capture saves
+      a shot; a newly due check resets the retry count. It runs once `idle()` has
       held for `SETTLE_S = 60`, at least `MIN_GAP_S = 600` after the previous one. After a failure
-      it tries again after `MIN_GAP_S`, three times at most, then waits for the next reconnect.
+      it tries again after `MIN_GAP_S`, three times at most, then waits for the next reconnect or saved shot.
       Nothing it raises may end the thread. Read `watcher.host` for each check.
 - [x] Log one line for each import ("Imported 2 shots from the memory card") and each new failure.
 - [x] `serve` starts and stops it. `_handle_machine` adds `warning()` to `warnings`:

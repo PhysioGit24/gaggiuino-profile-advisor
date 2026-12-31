@@ -823,6 +823,7 @@ class Watcher:
         self._latest: dict[str, Any] | None = None
         self._seen = 0.0  # when _latest arrived
         self.connections = 0  # offline-to-online changes, so a brief drop isn't missed
+        self.saves = 0  # shots written, each a reason to check the card
         self._capturing = False
         self._last_shot: dict[str, Any] | None = None
         self._logged_keys = False
@@ -1119,6 +1120,7 @@ class Watcher:
                 continue
             with self._lock:
                 self._last_shot = shots.shot_summary({**shot, "coffeeId": cid})
+                self.saves += 1
         self._unsaved = failed
         if not failed:
             self._save_error = None

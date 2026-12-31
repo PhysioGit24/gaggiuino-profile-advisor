@@ -851,7 +851,7 @@ take a ratio someone typed.
 | Corrupt JSON on disk | Readers catch and skip rather than crash. A damaged shot file is renamed `*.damaged-N` before a new one is started, never overwritten. |
 | Machine lost mid-shot | After 10 s without a reading the shot ends at its last one, flagged `truncated`. |
 | Shot can't be saved | Kept in memory, retried every 30 s, shown as a warning. |
-| Memory card unreadable | Warning on the page; live capture carries on. Tried three times, then again after the next reconnect. |
+| Memory card unreadable | Warning on the page; live capture carries on. Tried three times, then again after the next reconnect or recorded shot. |
 
 ---
 
