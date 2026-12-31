@@ -49,11 +49,20 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip().lower())
 
 
-def save_coffee(data_dir: pathlib.Path, coffee: dict[str, Any]) -> pathlib.Path | None:
+# What the coffee form can show, and so what an edit is allowed to clear.
+_FORM_FIELDS = {"roastLevel", "name", "roaster", "origin", "altitudeMeters", "variety",
+                "process", "flavorNotes", "isBlend", "robustaPercent", "bagRoastDate"}
+
+
+def save_coffee(data_dir: pathlib.Path, coffee: dict[str, Any], replace: bool = False,
+                file: str | None = None) -> pathlib.Path | None:
     """Persist a bean record. No-op (returns None) when the coffee has no name.
 
     Merges over any existing record for the same slug so details accumulate across
-    searches (e.g. altitude added on a later visit).
+    searches (e.g. altitude added on a later visit). `replace` drops the form's own
+    fields from the old record first, so clearing one sticks; pinned settings and
+    anything the form doesn't show survive. `file` names the record to write when
+    it isn't the one the name would give.
     """
     name = (coffee.get("name") or "").strip()
     if not name:
@@ -67,10 +76,20 @@ def save_coffee(data_dir: pathlib.Path, coffee: dict[str, Any]) -> pathlib.Path 
     if coffee.get("roastDate"):
         record["bagRoastDate"] = coffee["roastDate"]
 
-    path = _dir(data_dir) / f"{slug}.json"
+    path = _dir(data_dir) / f"{file or slug}.json"
     if path.exists():
         try:
             existing = json.loads(path.read_text())
+            if replace:
+                # The form has one box for origin: unless it changed, keep the
+                # country and farm it can't show.
+                region = lambda r: (r.get("origin") or {}).get("region", "")
+                same_origin = region(existing) == region(record)
+                if same_origin:
+                    record.pop("origin", None)
+                record["id"] = existing.get("id", slug)
+                existing = {k: v for k, v in existing.items()
+                            if k not in _FORM_FIELDS or (k == "origin" and same_origin)}
             existing.update(record)  # new values win, old extra fields survive
             record = existing
         except Exception:

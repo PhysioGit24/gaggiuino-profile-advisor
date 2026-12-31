@@ -132,14 +132,14 @@ Files: `web.py`, `tests/test_offline.py`
 ### 7. Coffees
 Files: `web.py`, `tests/test_offline.py`
 
-- [ ] The list: "Brewing now", then all coffees. "Add" offers photograph a bag, choose
+- [x] The list: "Brewing now", then all coffees. "Add" offers photograph a bag, choose
   several photos, or type it in. Without a key, the photo choices say how to set it up.
-- [ ] Photos are read one after another behind a filling ring. Each bag becomes a card to
+- [x] Photos are read one after another behind a filling ring. Each bag becomes a card to
   check, and nothing is saved until its Save is tapped. A failed bag offers retry or typing.
-- [ ] The coffee page: its details, days since roast (worked out by the server), Edit,
+- [x] The coffee page: its details, days since roast (worked out by the server), Edit,
   "I'm brewing this", its best profile with the reasons, the generated profile, alternatives,
   Push and Compare. Delete asks first.
-- [ ] Clearing a field in Edit clears it on disk: Edit sends `replace: true`, which drops the form's
+- [x] Clearing a field in Edit clears it on disk: Edit sends `replace: true`, which drops the form's
   own fields from the old record before merging. Pinned settings survive. Test both.
 
 ### 8. Compare, push and Machine

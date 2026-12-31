@@ -2145,6 +2145,62 @@ def test_a_coffee_is_saved_without_a_recommendation():
         assert len(store.list_coffees(d)) == 1
 
 
+def test_an_edit_clears_what_was_emptied_and_keeps_what_was_pinned():
+    from advisor import clock
+
+    d = pathlib.Path(tempfile.mkdtemp())
+    (d / "coffees").mkdir()
+    # A hand-written record: its file name is not the one its name would give.
+    path = d / "coffees" / "my-lot.json"
+    path.write_text(json.dumps({
+        "id": "hill-2026", "name": "Hill Lot", "roaster": "Invented Roasters",
+        "roastLevel": "light", "variety": "Bourbon", "process": "washed", "isBlend": True,
+        "bagRoastDate": str(clock.today()), "preferredRatio": "1:2.5",
+        "flavorNotes": ["cocoa"], "origin": {"country": "Peru", "region": "Cusco"}}))
+    with _server(d) as base:
+        def save(body):
+            return httpx.post(f"{base}/api/coffees/save", json=body)
+
+        (listed,) = httpx.get(f"{base}/api/coffees").json()["coffees"]
+        assert listed["daysSinceRoast"] == 0
+        before = path.read_text()
+        r = httpx.post(f"{base}/api/recommend", json={"coffeeId": "my-lot"})
+        assert r.status_code == 200 and r.json()["savedCoffeeId"] == "hill-2026", r.text
+        assert r.json()["coffee"]["roastDate"] == str(clock.today())
+        assert path.read_text() == before, "looking at a coffee must not rewrite it"
+
+        edit = {"replace": True, "id": "my-lot", "roastLevel": "medium", "area": "Cusco",
+                "name": "Renamed", "variety": "", "notes": "", "isBlend": False}
+        for bad, word in (({"roastDate": "soon"}, "roast date"), ({"altitude": "high"}, "altitude")):
+            r = save({**edit, **bad})
+            assert r.status_code == 400 and word in r.json()["error"], r.text
+        assert path.read_text() == before
+
+        assert save(edit).status_code == 200
+        (after,) = store.list_coffees(d)
+        assert (after["id"], after["name"], after["roastLevel"], after["preferredRatio"]) == (
+            "hill-2026", "Hill Lot", "medium", "1:2.5")
+        assert after["origin"] == {"country": "Peru", "region": "Cusco"}
+        for gone in ("variety", "flavorNotes", "isBlend", "process", "bagRoastDate"):
+            assert gone not in after, gone
+        assert save({**edit, "area": ""}).status_code == 200
+        assert "origin" not in store.list_coffees(d)[0]
+        assert save({**edit, "id": "../x"}).status_code == 404
+
+
+def test_the_coffee_screens_are_wired_up():
+    from advisor import web
+
+    page = web._PAGE
+    for marker in ('id="coffeeList"', "Brewing now", "Photograph a bag", "Choose several photos",
+                   "Type it in", "GEMINI_API_KEY", 'capture="environment"', " multiple hidden",
+                   "Not on the bag. Choose", "Still needed", "Leave without saving",
+                   "replace: true", "daysSinceRoast", "confirm(`Delete"):
+        assert marker in page, marker
+    # One photo at a time: the free key is rate limited.
+    assert "bag.fields = await readBag(bag)" in page and "Promise.all" not in page
+
+
 def test_the_stored_roast_date_can_be_sent_back():
     from advisor import coffee_input
 

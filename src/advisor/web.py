@@ -26,7 +26,7 @@ import pathlib
 import threading
 import time
 import urllib.parse
-from datetime import timedelta
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from advisor import (calibrate, capture, clock, coffee_input, diagnose, engine, jsonfile,
@@ -238,6 +238,21 @@ _PAGE = """<!doctype html>
   .row1[aria-expanded="true"] .ch { transform:rotate(90deg); }
   .detail { padding:4px 0 8px; }
   .detail .card, .detail .chart:not(:empty) { background:#2e2119; }
+  /* coffees: label and value rows, and a bag being checked */
+  .kv { display:flex; align-items:center; justify-content:space-between; gap:14px; min-height:44px;
+    padding:8px 0; border-top:1px solid var(--line); }
+  .kv:first-child { border-top:0; }
+  .kv > span:last-child { color:var(--accent); text-align:end; }
+  label.kv > span:last-child { text-align:start; }
+  label.kv { flex-direction:column; align-items:stretch; gap:6px; }
+  button.row1 .txt { padding:4px 0; }
+  .row1 .txt [dir] { text-align:left; }   /* a Hebrew name lines up with its row */
+  .bag { margin-bottom:22px; }
+  .bag h2 { margin:0 0 10px; font-size:26px; }
+  .bag .note { color:var(--warn); font-size:13px; margin-bottom:8px; }
+  #scanRing .mid b { font:700 20px/1.25 var(--head); color:var(--ink); }
+  #scanRing:empty { display:none; }
+  body[data-view="scan"] nav, body[data-view="scan"]::after { display:none; }
   .flags { color:var(--warn); font-size:12.5px; margin-bottom:8px; }
 
   .chart:not(:empty) { background:var(--panel); border-radius:18px; padding:8px 10px 10px; margin:10px 0; }
@@ -355,7 +370,7 @@ _PAGE = """<!doctype html>
 
 <!-- ─────────── COFFEE (recommender) ─────────── -->
 <div class="wrap" id="v-sim" style="display:none">
-  <div class="head"><button class="topbtn" id="backFromSim">‹ Coffees</button></div>
+  <div class="head"><button class="topbtn" id="backFromSim">‹ Back</button></div>
   <h1 style="margin-bottom:14px">Compare</h1>
   <div class="f"><label for="simSel">Which bean?</label>
     <select id="simSel"><option value="">— pick a saved coffee —</option></select>
@@ -373,19 +388,35 @@ _PAGE = """<!doctype html>
 </div>
 
 <div class="wrap" id="v-coffee" style="display:none">
-  <div class="head">
-    <h1>Coffees</h1>
-    <button class="topbtn" id="scanBtn">Scan a bag</button>
+  <div class="head"><h1>Coffees</h1><button class="topbtn" id="addBtn">+ Add</button></div>
+  <div id="coffeeList"></div>
+  <h2 class="sec">Add coffees</h2>
+  <div class="card list" id="addRows">
+    <button class="row1" id="addOne"><span class="txt">Photograph a bag</span><span class="ch" aria-hidden="true">›</span></button>
+    <button class="row1" id="addMany"><span class="txt">Choose several photos</span><span class="ch" aria-hidden="true">›</span></button>
+    <button class="row1" id="addType"><span class="txt">Type it in</span><span class="ch" aria-hidden="true">›</span></button>
   </div>
-  <button class="bigbtn" id="toSim" style="margin:0 0 14px">Compare every profile for a bean →</button>
-  <input id="scanFile" type="file" accept="image/*" capture="environment" hidden>
-  <div class="muted" id="scanStatus" style="margin-bottom:12px"></div>
+  <div class="muted" id="scanHelp"></div>
+  <input id="scanOne" type="file" accept="image/*" capture="environment" hidden>
+  <input id="scanMany" type="file" accept="image/*" multiple hidden>
+</div>
 
-  <div class="f">
-    <label for="savedSel">Reuse a saved coffee</label>
-    <select id="savedSel"><option value="">— none —</option></select>
-  </div>
+<!-- one coffee -->
+<div class="wrap" id="v-bean" style="display:none">
+  <div class="head"><button class="topbtn" id="beanBack">‹ Coffees</button><button class="topbtn" id="beanEdit">Edit</button></div>
+  <div class="lab" id="beanRoaster" dir="auto"></div>
+  <h1 id="beanTitle" dir="auto"></h1>
+  <div class="card list" id="beanFacts" style="margin-top:12px"></div>
+  <h2 class="sec">Best profile for it</h2>
+  <div id="result"></div>
+  <button class="bigbtn" id="beanDelete" style="color:var(--bad)">Delete this coffee</button>
+</div>
 
+<!-- type it in, or edit -->
+<div class="wrap" id="v-form" style="display:none">
+  <div class="head"><button class="topbtn" id="formBack">‹ Back</button></div>
+  <h1 id="formTitle" style="margin-bottom:6px">Type it in</h1>
+  <div class="muted" id="formHint" style="margin-bottom:12px"></div>
   <form id="form">
     <div class="f">
       <label for="roastLevel">Roast level *</label>
@@ -399,12 +430,12 @@ _PAGE = """<!doctype html>
       </select>
     </div>
     <div class="grid2">
+      <div class="f"><label for="name">Name *</label><input id="name" dir="auto" autocomplete="off" required></div>
+      <div class="f"><label for="roaster">Roaster</label><input id="roaster" dir="auto" autocomplete="off"></div>
       <div class="f"><label for="process">Process</label>
         <select id="process"><option value="">—</option><option>washed</option><option>natural</option>
         <option>honey</option><option>anaerobic</option><option>other</option></select></div>
       <div class="f"><label for="roastDate">Roast date (DD-MM)</label><input id="roastDate" dir="auto" placeholder="13-08" autocomplete="off"></div>
-      <div class="f"><label for="name">Name</label><input id="name" dir="auto" autocomplete="off"></div>
-      <div class="f"><label for="roaster">Roaster</label><input id="roaster" dir="auto" autocomplete="off"></div>
       <div class="f"><label for="area">Origin</label><input id="area" dir="auto" placeholder="Yirgacheffe, Ethiopia" autocomplete="off"></div>
       <div class="f"><label for="variety">Variety</label><input id="variety" dir="auto" placeholder="Geisha" autocomplete="off"></div>
       <div class="f"><label for="altitude">Altitude (m)</label><input id="altitude" dir="auto" placeholder="1800 or 1500-1800" autocomplete="off"></div>
@@ -412,15 +443,16 @@ _PAGE = """<!doctype html>
       <div class="f"><label for="robusta">Robusta %</label><input id="robusta" dir="auto" placeholder="0" autocomplete="off"></div>
       <div class="f chk"><label><input type="checkbox" id="isBlend"> It's a blend</label></div>
     </div>
-    <div class="err" id="formErr" style="margin-bottom:10px"></div>
-    <button class="btn primary" type="submit" style="width:100%">Recommend a profile</button>
+    <div class="err" id="formErr" role="alert" style="margin-bottom:10px"></div>
+    <button class="btn primary" type="submit" style="width:100%">Save coffee</button>
   </form>
+</div>
 
-  <div id="result"></div>
-
-  <h2 class="sec">Saved coffees</h2>
-  <div id="managePanel"></div>
-
+<!-- photos being read, then checked -->
+<div class="wrap" id="v-scan" style="display:none">
+  <div class="head"><button class="topbtn" id="scanCancel">Cancel</button><span class="pill num" id="scanCount"></span></div>
+  <div class="ringbox" id="scanRing"></div>
+  <div id="bags"></div>
 </div>
 
 <!-- ─────────── MACHINE ─────────── -->
@@ -526,10 +558,25 @@ let savedCoffees = [], lastRec = null, lastSavedId = null,
     machineHost = null, frameLoaded = false, expanded = null, latestShot = null;
 
 // ── views ───────────────────────────────────────────────────────────────
-const VIEWS = ["shot", "shots", "coffee", "sim", "machine"];
+const VIEWS = ["shot", "shots", "coffee", "bean", "form", "scan", "sim", "machine"];
+// Screens reached from a tab. They share one history entry, so the phone's back
+// button goes up a screen instead of leaving.
+const SUB = ["bean", "form", "scan", "sim"];
+let formFor = {kind: "new"}, simFrom = "coffee", bags = [];
+const unsavedBags = () => bags.some(b => b.status !== "saved");
+const parentView = v => v === "sim" ? simFrom
+  : v !== "form" ? "coffee"
+  : formFor.kind === "bag" ? "scan" : formFor.kind === "edit" ? "bean" : "coffee";
+
 function showView(v) {
+  const from = document.body.dataset.view;
+  const reviewing = from === "scan" || (from === "form" && formFor.kind === "bag");
+  if (reviewing && v !== "scan" && !(v === "form" && formFor.kind === "bag")) {
+    if (unsavedBags() && !confirm("Leave without saving these bags?")) return false;
+    bags = [];
+  }
   for (const n of VIEWS) $("v-" + n).style.display = n === v ? "" : "none";
-  const tab = v === "sim" ? "coffee" : v;
+  const tab = SUB.includes(v) ? "coffee" : v;
   document.querySelectorAll("nav button").forEach(b => {
     if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
@@ -538,6 +585,8 @@ function showView(v) {
   if (lastShots.length) { shotSig = null; renderShots(lastShots); }
   if (v === "machine") { loadPrefs(); loadCalibration(); loadMachineProfiles(); }
   window.scrollTo(0, 0);
+  if (SUB.includes(v)) { if (!history.state) history.pushState({sub: true}, ""); }
+  else if (history.state && history.state.sub) history.back();
   try { localStorage.setItem("gpa-view", v); } catch (e) {}
 }
 function loadFrame() {
@@ -555,14 +604,19 @@ function sheet(id, on) {
   if (on) history.pushState({layer: id}, "");
   else if (history.state && history.state.layer === id) history.back();
 }
-window.onpopstate = () =>
-  document.querySelectorAll(".sheet.on, #machine.on").forEach(x => x.classList.remove("on"));
+window.onpopstate = () => {
+  const open = document.querySelectorAll(".sheet.on, #machine.on");
+  if (open.length) { open.forEach(x => x.classList.remove("on")); return; }
+  const v = document.body.dataset.view;
+  if (SUB.includes(v) && !history.state && showView(parentView(v)) === false)
+    history.pushState({sub: true}, "");
+};
+window.onbeforeunload = e => { if (unsavedBags()) e.preventDefault(); };
 
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => showView(b.dataset.tab));
 $("machineBtn").onclick    = () => { sheet("machine", true); loadFrame(); refresh(); };
 $("machineBack").onclick   = () => sheet("machine", false);
-$("toSim").onclick         = () => { showView("sim"); fillSimPicker(); };
-$("backFromSim").onclick   = () => showView("coffee");
+$("backFromSim").onclick   = () => showView(simFrom);
 $("changeBean").onclick    = () => sheet("beanSheet", true);
 $("beanClose").onclick     = () => sheet("beanSheet", false);
 $("modalCancel").onclick   = () => sheet("pushSheet", false);
@@ -818,33 +872,146 @@ async function loadSaved() {
   const keep = $("activeSel").value;
   $("activeSel").innerHTML = `<option value="">— none —</option>` + opts;
   $("activeSel").value = keep;
-  $("savedSel").innerHTML = `<option value="">— none —</option>` + opts;
-  $("managePanel").innerHTML = savedCoffees.length
-    ? `<div class="card list">` + savedCoffees.map(c => `<div class="row1"><span class="txt" dir="auto">${esc(coffeeLabel(c))}</span>
-        <button class="del" data-id="${esc(c.file || c.id)}" aria-label="Delete ${esc(coffeeLabel(c))}"
-          style="color:var(--bad)">✕</button></div>`).join("") + `</div>`
-    : `<div class="muted">Nothing saved yet.</div>`;
-  // Address the record by its file, not its id — the two are allowed to differ.
-  $("managePanel").querySelectorAll(".del").forEach(b => b.onclick = async () => {
-    const j = await (await fetch("/api/coffees/delete", {method:"POST",
-      headers:{"Content-Type":"application/json"}, body: JSON.stringify({id: b.getAttribute("data-id")})})).json();
-    if (j.deleted === false) alert("Couldn't delete that coffee — it's no longer on disk.");
-    savedCoffees = j.coffees || [];
-    loadSaved();
-  });
+  renderCoffees();
 }
-$("savedSel").onchange = () => {
-  const c = savedCoffees.find(x => x.id === $("savedSel").value);
+
+// ── the coffee list ─────────────────────────────────────────────────────
+const cap = t => t ? t[0].toUpperCase() + t.slice(1) : "";
+
+function coffeeRow(c) {
+  return `<button class="row1" data-file="${esc(c.file)}"><span class="txt">
+      <span dir="auto">${esc(c.roaster || "")}</span><b dir="auto">${esc(c.name || c.id)}</b>
+      <span>${esc([cap(c.roastLevel), cap(c.process)].filter(Boolean).join(" · "))}</span></span>
+    <span class="ch" aria-hidden="true">›</span></button>`;
+}
+
+function renderCoffees() {
+  const active = savedCoffees.filter(c => c.id === activeCoffeeId);
+  const rest = savedCoffees.filter(c => !active.includes(c));
+  const group = (title, list) => list.length
+    ? `<h2 class="sec">${title}</h2><div class="card list">${list.map(coffeeRow).join("")}</div>` : "";
+  $("coffeeList").innerHTML = savedCoffees.length
+    ? group("Brewing now", active) + group("All coffees", rest)
+    : `<div class="muted">No coffees yet. Add your first bag below.</div>`;
+  $("coffeeList").querySelectorAll("[data-file]").forEach(b => b.onclick = () =>
+    openCoffee(savedCoffees.find(c => c.file === b.dataset.file)));
+}
+$("addBtn").onclick = () => $("addRows").scrollIntoView({block: "center", behavior: "smooth"});
+
+// ── one coffee ──────────────────────────────────────────────────────────
+let shown = null, asked = 0;    // the coffee on screen; late replies are dropped
+
+const altitudeText = a => !a ? "" : a.min === a.max ? String(a.min) : `${a.min}-${a.max}`;
+
+// A saved record as the form's fields. The roast date goes back as it was given.
+function formFields(c) {
+  return {name: c.name || "", roaster: c.roaster || "", roastLevel: c.roastLevel || "",
+    process: c.process || "", variety: c.variety || "", area: (c.origin && c.origin.region) || "",
+    altitude: altitudeText(c.altitudeMeters), notes: (c.flavorNotes || []).join(", "),
+    robustaPercent: c.robustaPercent || "", isBlend: !!c.isBlend, roastDate: c.bagRoastDate || ""};
+}
+
+const factRows = rows => rows.filter(r => r[1]).map(([k, v]) =>
+  `<div class="kv"><span>${esc(k)}</span><span dir="auto">${esc(v)}</span></div>`).join("");
+
+function openCoffee(c) {
   if (!c) return;
-  $("name").value = c.name || ""; $("roaster").value = c.roaster || "";
-  $("roastLevel").value = c.roastLevel || ""; $("process").value = c.process || "";
-  $("variety").value = c.variety || ""; $("area").value = (c.origin && c.origin.region) || "";
-  const a = c.altitudeMeters;
-  $("altitude").value = a ? (a.min === a.max ? String(a.min) : `${a.min}-${a.max}`) : "";
-  $("notes").value = (c.flavorNotes || []).join(", ");
-  $("robusta").value = c.robustaPercent || ""; $("isBlend").checked = !!c.isBlend;
-  $("roastDate").value = "";   // freshness is per-bag — re-enter it
+  shown = c;
+  const o = c.origin || {}, d = c.daysSinceRoast;
+  $("beanRoaster").textContent = c.roaster || "";
+  $("beanTitle").textContent = c.name || c.id;
+  $("beanFacts").innerHTML = factRows([
+    ["Roast", cap(c.roastLevel)], ["Process", cap(c.process)],
+    ["Roasted", !(d >= 0) ? "" : d === 0 ? "today" : d === 1 ? "1 day ago" : `${d} days ago`],
+    ["Origin", [o.farm, o.region, o.country].filter(Boolean).join(", ")],
+    ["Variety", c.variety], ["Altitude", c.altitudeMeters ? `${altitudeText(c.altitudeMeters)} m` : ""],
+    ["Notes", (c.flavorNotes || []).join(", ")],
+    ["Blend", c.isBlend ? "yes" : ""], ["Robusta", c.robustaPercent ? `${c.robustaPercent}%` : ""]]);
+  showView("bean");
+  recommendFor(c);
+}
+
+async function recommendFor(c) {
+  const mine = ++asked;
+  lastRec = null; lastSavedId = c.id || c.file;
+  lastCoffeeName = c.name || ""; lastCoffeeRoaster = c.roaster || "";
+  $("result").innerHTML = `<div class="muted">Finding the best profile…</div>`;
+  const post = async (url, body) => {
+    const res = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify(body)});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Something went wrong.");
+    return data;
+  };
+  try {
+    const data = await post("/api/recommend", {coffeeId: c.file});
+    // Only for the curve: without it the card is still complete.
+    const sim = await post("/api/simulate", {coffeeId: c.id || c.file}).catch(() => null);
+    if (mine !== asked) return;
+    lastRec = data.recommendation;
+    const card = sim && sim.cards.find(x => x.name === lastRec.recommendedProfile.name);
+    renderRec(lastRec, card && card.curve);
+  } catch (e) {
+    if (mine === asked) $("result").innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  }
+}
+
+$("beanBack").onclick = () => showView("coffee");
+$("beanDelete").onclick = async () => {
+  if (!shown || !confirm(`Delete ${coffeeLabel(shown)}? Its shots stay in the list.`)) return;
+  const j = await (await fetch("/api/coffees/delete", {method:"POST",
+    headers:{"Content-Type":"application/json"}, body: JSON.stringify({id: shown.file})})).json();
+  if (j.deleted === false) alert("Couldn't delete that coffee — it's no longer on disk.");
+  await loadSaved();
+  showView("coffee");
 };
+
+// ── type it in, or edit ─────────────────────────────────────────────────
+const FORM_IDS = {name:"name", roaster:"roaster", roastLevel:"roastLevel", process:"process",
+  variety:"variety", area:"area", altitude:"altitude", notes:"notes", robustaPercent:"robusta",
+  roastDate:"roastDate"};
+
+function openForm(target, fields) {
+  formFor = target;
+  const edit = target.kind === "edit";
+  for (const [key, id] of Object.entries(FORM_IDS)) $(id).value = fields[key] ?? "";
+  $("isBlend").checked = !!fields.isBlend;
+  $("name").disabled = $("roaster").disabled = edit;
+  $("formTitle").textContent = edit ? "Edit coffee" : target.kind === "bag" ? "Check the bag" : "Type it in";
+  $("formHint").textContent = edit
+    ? "Shots are filed under the name and roaster. To change them, delete and add again." : "";
+  $("formErr").textContent = "";
+  showView("form");
+}
+const formValues = () => ({
+  ...Object.fromEntries(Object.entries(FORM_IDS).map(([key, id]) => [key, $(id).value])),
+  isBlend: $("isBlend").checked});
+
+async function saveCoffee(body) {
+  try {
+    const res = await fetch("/api/coffees/save", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+    const j = await res.json();
+    return res.ok ? j : {error: j.error || "Couldn't save that."};
+  } catch (e) { return {error: "Couldn't reach the app. Nothing was saved."}; }
+}
+
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("formErr").textContent = "";
+  const target = formFor, values = formValues();
+  const j = await saveCoffee(target.kind === "edit"
+    ? {...values, replace: true, id: target.file} : values);
+  if (j.error) { $("formErr").textContent = j.error; return; }
+  await loadSaved();
+  if (target.kind === "bag") {
+    Object.assign(target.bag, {status: "saved", fields: values, existed: j.existed});
+    showView("scan"); renderScan();
+  } else openCoffee(savedCoffees.find(c => c.file === j.id));
+});
+$("addType").onclick = () => openForm({kind: "new"}, {});
+$("beanEdit").onclick = () => openForm({kind: "edit", file: shown.file}, formFields(shown));
+$("formBack").onclick = () => showView(parentView("form"));
 
 async function setActiveCoffee(id, name, profName, profSource) {
   if (!id) return;
@@ -861,25 +1028,7 @@ $("activeSetBtn").onclick = () => {
 };
 
 // ── recommend ───────────────────────────────────────────────────────────
-$("form").addEventListener("submit", async e => {
-  e.preventDefault();
-  $("formErr").textContent = "";
-  if (!$("roastLevel").value) { $("formErr").textContent = "Roast level is required."; return; }
-  const body = {roastLevel:$("roastLevel").value, process:$("process").value, roastDate:$("roastDate").value,
-    name:$("name").value, roaster:$("roaster").value, area:$("area").value,
-    altitude:$("altitude").value, variety:$("variety").value, notes:$("notes").value,
-    robustaPercent:$("robusta").value, isBlend:$("isBlend").checked};
-  const res = await fetch("/api/recommend", {method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify(body)});
-  const data = await res.json();
-  if (!res.ok) { $("formErr").textContent = data.error || "Something went wrong."; return; }
-  lastRec = data.recommendation; lastSavedId = data.savedCoffeeId || null;
-  lastCoffeeName = body.name || ""; lastCoffeeRoaster = body.roaster || "";
-  renderRec(lastRec);
-  loadSaved();
-});
-
-function renderRec(rec) {
+function renderRec(rec, curve) {
   const p = rec.recommendedProfile, chips = [];
   if (rec.suggestedTemperatureC != null) chips.push(`<span class="chip"><b>${rec.suggestedTemperatureC}°C</b></span>`);
   if (rec.suggestedDoseGrams && rec.suggestedYieldGrams)
@@ -892,7 +1041,7 @@ function renderRec(rec) {
   const params = {temperature: rec.suggestedTemperatureC, doseGrams: rec.suggestedDoseGrams,
                   yieldGrams: rec.suggestedYieldGrams};
   $("result").innerHTML = `
-    <div class="panel" style="margin-top:18px">
+    <div class="panel">
       ${g ? `<div class="tabs">
         <button class="tab on" id="tabLib">From your library</button>
         <button class="tab" id="tabGen">Generated for this bean</button>
@@ -901,17 +1050,23 @@ function renderRec(rec) {
         <h2 style="margin:0 0 2px; font-size:19px" dir="auto">${esc(p.name)}</h2>
         <div class="muted">${esc(p.source || "")}</div>
         <div class="chips">${chips.join("")}</div>
+        ${curve && curve.t.length > 1 ? `<div class="chart">${shotChart(curve, {compact: true, commanded: true})}</div>` : ""}
         ${rec.grindDirection ? `<h2 class="sec">Grind</h2><div class="muted">${esc(rec.grindDirection)}</div>` : ""}
         <h2 class="sec">Why</h2><div class="muted" dir="auto">${esc(rec.rationale)}</div>
         ${alts ? `<h2 class="sec">Alternatives</h2>${alts}` : ""}
         <div style="display:flex; gap:8px; margin-top:16px; flex-wrap:wrap">
           <button class="btn primary" id="pushBtn">Push to machine</button>
+          <button class="btn" id="toSim">Compare</button>
           ${lastSavedId ? `<button class="btn" id="brewThisBtn">I'm brewing this</button>` : ""}
         </div>
         <div class="muted" style="margin-top:8px">Nothing is sent until you confirm.</div>
       </div>
       ${g ? genPane(g, chips) : ""}
     </div>`;
+  $("toSim").onclick = () => {
+    simFrom = "bean"; fillSimPicker(); $("simSel").value = lastSavedId;
+    showView("sim"); loadSimulation(lastSavedId, "");
+  };
   const btn = $("pushBtn");
   if (p.name && !/not yet synced/.test(p.name)) btn.onclick = () => openPush(p.name, p.source, params);
   else btn.disabled = true;
@@ -1092,27 +1247,145 @@ function scaleAndEncode(file) {
     rd.readAsDataURL(file);
   });
 }
-$("scanBtn").onclick = () => $("scanFile").click();
-$("scanFile").onchange = async () => {
-  const f = $("scanFile").files[0];
-  if (!f) return;
-  $("scanStatus").textContent = "Reading the bag…";
-  try {
-    const b64 = await scaleAndEncode(f);
-    const res = await fetch("/api/extract", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({imageBase64:b64, mediaType:"image/jpeg"})});
-    const data = await res.json();
-    if (!res.ok) { $("scanStatus").innerHTML = `<span class="err">${esc(data.error || "Couldn't read that.")}</span>`; return; }
-    let n = 0;
-    ["name","roaster","area","altitude","variety","process","roastLevel","roastDate","notes"].forEach(k => {
-      const v = (data.fields || {})[k], el = $(k);
-      if (v == null || v === "" || !el) return;
-      el.value = v; el.classList.remove("filled"); void el.offsetWidth; el.classList.add("filled"); n++;
-    });
-    $("scanStatus").textContent = n ? `Filled ${n} field(s) — check them before recommending.` : "Couldn't read that.";
-  } catch (e) { $("scanStatus").innerHTML = `<span class="err">Couldn't read that.</span>`; }
-  finally { $("scanFile").value = ""; }
-};
+// Photos are read one at a time (the free key is rate limited), never stored,
+// and nothing is saved until a card's Save is tapped.
+let canScan = false, pumping = false, readingSince = 0;
+const NO_KEY = "To read bags from photos, make a free Gemini key at aistudio.google.com, set it as " +
+  "GEMINI_API_KEY where this app runs, and restart it. Typing a coffee in works without one.";
+
+async function loadCanScan() {
+  try { canScan = !!(await (await fetch("/api/prefs")).json()).canScan; } catch (e) { return; }
+  $("scanHelp").textContent = canScan ? "" : NO_KEY;
+}
+for (const [button, input] of [["addOne", "scanOne"], ["addMany", "scanMany"]]) {
+  $(button).onclick = () => {
+    if (canScan) $(input).click();
+    else { $("scanHelp").textContent = NO_KEY; $("scanHelp").scrollIntoView({block: "center"}); }
+  };
+  $(input).onchange = () => {
+    const files = [...$(input).files];
+    $(input).value = "";
+    if (!files.length) return;
+    bags = files.map(file => ({file, status: "waiting", fields: {}}));
+    $("bags").innerHTML = "";
+    showView("scan"); renderScan(); pump();
+  };
+}
+
+async function readBag(bag) {
+  let b64;
+  try { b64 = await scaleAndEncode(bag.file); }
+  catch (e) { throw new Error("Couldn't open that photo."); }
+  const res = await fetch("/api/extract", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({imageBase64: b64, mediaType: "image/jpeg"})});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Couldn't read that.");
+  if (!Object.values(data.fields || {}).some(Boolean)) throw new Error("Couldn't read anything on that bag.");
+  return data.fields;
+}
+
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  const creep = setInterval(drawScanRing, 500);
+  let bag;
+  while ((bag = bags.find(b => b.status === "waiting"))) {
+    bag.status = "reading"; readingSince = performance.now(); renderScan();
+    try { bag.fields = await readBag(bag); bag.status = "done"; }
+    catch (e) { bag.status = "failed"; bag.error = e.message; }
+  }
+  clearInterval(creep);
+  pumping = false;
+  renderScan();
+}
+
+// Filled by the bags finished, creeping on while one is being read.
+function drawScanRing() {
+  const left = bags.filter(b => b.status === "waiting" || b.status === "reading").length;
+  if (!left) { $("scanRing").innerHTML = ""; return; }
+  const part = .9 * (1 - Math.exp(-(performance.now() - readingSince) / 5000));
+  $("scanRing").innerHTML = ring([7], 210, {frac: (bags.length - left + part) / bags.length, track: true}) +
+    `<div class="mid"><b>Reading<br>the bag</b></div>`;
+}
+
+const sameBag = f => `${String(f.name || "").trim().toLowerCase()}|${String(f.roaster || "").trim().toLowerCase()}`;
+const ROASTS = ["light", "medium-light", "medium", "medium-dark", "dark"];
+
+function bagCard(bag, i) {
+  const f = bag.fields, n = `Bag ${i + 1}`;
+  if (bag.status === "waiting" || bag.status === "reading")
+    return `<div class="card muted">${n}: ${bag.status === "reading" ? "being read" : "waiting"}</div>`;
+  if (bag.status === "failed")
+    return `<div class="card"><div class="lab">${n}</div><div class="err" role="alert">${esc(bag.error)}</div>
+      <div class="actrow"><button class="btn primary" data-act="retry">Try again</button>
+        <button class="btn" data-act="edit">Type it in</button>
+        <button class="btn" data-act="drop">Remove</button></div></div>`;
+  if (bag.status === "saved")
+    return `<div class="card"><div class="lab">${bag.existed ? "Updated the saved coffee" : "Saved"}</div>
+      <b dir="auto">${esc(f.name)}</b></div>`;
+  const twin = f.name && bags.some(o => o !== bag && o.fields.name && sameBag(o.fields) === sameBag(f));
+  const old = f.name && savedCoffees.some(c => sameBag(c) === sameBag(f));
+  const note = twin ? "Another bag here has the same name and roaster, so saving this one updates that coffee."
+    : old ? "Already in your coffees. Saving updates it." : "";
+  const ask = [];
+  if (bag.ask.name) ask.push(`<label class="kv"><span>Name</span>
+      <input data-key="name" dir="auto" autocomplete="off" placeholder="Not on the bag" value="${esc(f.name || "")}"></label>`);
+  if (bag.ask.roastLevel) ask.push(`<label class="kv"><span>Roast level</span>
+      <select data-key="roastLevel"><option value="">Not on the bag. Choose</option>${ROASTS.map(r =>
+        `<option${r === f.roastLevel ? " selected" : ""}>${r}</option>`).join("")}</select></label>`);
+  return `<div class="lab" dir="auto">${esc(f.roaster || "")}</div>
+    <h2 dir="auto">${esc(f.name || "Name not on the bag")}</h2>
+    <div class="card list">${factRows([["Origin", f.area], ["Process", cap(f.process)],
+      ["Variety", f.variety], ["Altitude", f.altitude ? `${f.altitude} m` : ""], ["Notes", f.notes],
+      ["Roast date", f.roastDate], ["Roast level", bag.ask.roastLevel ? "" : cap(f.roastLevel)]])}${ask.join("")}</div>
+    ${note ? `<div class="note">${note}</div>` : ""}
+    <div class="err" role="alert">${esc(bag.error || "")}</div>
+    <div class="two"><button class="btn primary" data-act="save">Save coffee</button>
+      <button class="btn" data-act="edit">Edit</button></div>`;
+}
+
+// One element per bag, and a card being typed in is left alone.
+function renderScan() {
+  const box = $("bags");
+  while (box.children.length > bags.length) box.lastChild.remove();
+  bags.forEach((bag, i) => {
+    // What the bag didn't say is asked for on its card.
+    if (bag.status === "done" && !bag.ask)
+      bag.ask = {name: !bag.fields.name, roastLevel: !bag.fields.roastLevel};
+    const el = box.children[i] || box.appendChild(document.createElement("div"));
+    el.className = "bag";
+    if (el.contains(document.activeElement) && el.querySelector("input, select") && bag.status === "done") return;
+    el.innerHTML = bagCard(bag, i);
+    el.querySelectorAll("[data-key]").forEach(x => x.oninput = () => { bag.fields[x.dataset.key] = x.value; });
+    el.querySelectorAll("[data-act]").forEach(x => x.onclick = () => bagAct(bag, x.dataset.act));
+  });
+  const reading = bags.findIndex(b => b.status === "reading");
+  const many = bags.length === 1 ? "1 bag" : `${bags.length} bags`;
+  $("scanCount").textContent = reading < 0 ? many : `${reading + 1} of ${many}`;
+  $("scanCancel").textContent = unsavedBags() ? "Cancel" : "Done";
+  drawScanRing();
+}
+
+async function bagAct(bag, act) {
+  if (document.activeElement) document.activeElement.blur();
+  if (act === "retry") { bag.status = "waiting"; delete bag.ask; renderScan(); pump(); }
+  else if (act === "drop") {
+    bags.splice(bags.indexOf(bag), 1);
+    if (!bags.length) showView("coffee"); else { $("bags").innerHTML = ""; renderScan(); }
+  }
+  else if (act === "edit") openForm({kind: "bag", bag}, bag.fields);
+  else if (act === "save") {
+    const missing = [!String(bag.fields.name || "").trim() && "name",
+                     !bag.fields.roastLevel && "roast level"].filter(Boolean);
+    if (missing.length) { bag.error = `Still needed: ${missing.join(" and ")}.`; renderScan(); return; }
+    bag.error = "";
+    const j = await saveCoffee(bag.fields);
+    if (j.error) bag.error = j.error;
+    else { Object.assign(bag, {status: "saved", existed: j.existed}); await loadSaved(); }
+    renderScan();
+  }
+}
+$("scanCancel").onclick = () => showView("coffee");
 
 // ── the shot screen ─────────────────────────────────────────────────────
 const FLAGS = {truncated:"cut short", switchLeftOn:"brew switch left on",
@@ -1224,7 +1497,8 @@ async function refresh() {
 
   // active coffee
   const ac = d.activeCoffee;
-  activeCoffeeId = (ac && ac.coffeeId) || null;
+  const brewing = (ac && ac.coffeeId) || null;
+  if (brewing !== activeCoffeeId) { activeCoffeeId = brewing; renderCoffees(); }
   $("beanName").textContent = ac && ac.coffeeId ? (ac.coffeeName || ac.coffeeId) : "No coffee selected";
   $("beanProfile").textContent = ac && ac.profileName ? ac.profileName : "";
   $("beanName").style.color = ac && ac.coffeeId ? "" : "var(--warn)";
@@ -1822,6 +2096,7 @@ $("machineHostBtn").onclick = async () => {
 };
 
 loadSaved();
+loadCanScan();
 loadProfiles();
 // Every second while a shot runs, else every two.
 async function poll() {
@@ -1835,6 +2110,7 @@ const profilePoll = setInterval(async () => {
   await loadProfiles();
   await loadMachineProfiles();
 }, 30000);
+history.replaceState(null, "");   // a reload must not keep an old screen's entry
 showView("shot");   // always start where the work is
 </script>
 </body>
@@ -1924,6 +2200,19 @@ def _coffee_from_form(form: dict) -> dict:
     )
 
 
+def _coffees(data_dir: pathlib.Path) -> list[dict]:
+    """The saved coffees for the page, each with its days since roast: the page
+    never does date arithmetic."""
+    records = store.list_coffees(data_dir)
+    for record in records:
+        try:
+            roasted = date.fromisoformat(record["bagRoastDate"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        record["daysSinceRoast"] = (clock.today() - roasted).days
+    return records
+
+
 class _Handler(BaseHTTPRequestHandler):
     data_dir: pathlib.Path
     machine_host: str
@@ -1975,7 +2264,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.path == "/font.woff2":
             self._send_font()
         elif self.path == "/api/coffees":
-            self._send_json({"coffees": store.list_coffees(self.data_dir)})
+            self._send_json({"coffees": _coffees(self.data_dir)})
         elif self.path.partition("?")[0] == "/api/shots":
             self._handle_shots_page()
         elif self.path == "/api/profiles":
@@ -2053,6 +2342,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _handle_recommend(self):
         self._touch_power()
         form = self._read_json()
+        if form.get("coffeeId"):        # a saved coffee: read it, don't rewrite it
+            self._recommend_saved(str(form["coffeeId"]))
+            return
         try:
             coffee = _coffee_from_form(form)
         except ValueError as exc:
@@ -2067,7 +2359,23 @@ class _Handler(BaseHTTPRequestHandler):
         # has to come from the saved record.
         record = store.load_by_shot_id(self.data_dir, saved_id) or {}
         coffee.update({k: record[k] for k in store.PINNED_FIELDS if k in record})
+        self._send_recommendation(coffee, saved_id)
 
+    def _recommend_saved(self, file: str):
+        """The coffee page's recommendation, from the record as saved and the roast
+        date last given for it."""
+        record = next((c for c in store.list_coffees(self.data_dir) if c["file"] == file), None)
+        if record is None:
+            self._send_json({"error": "That coffee isn't saved any more."}, status=404)
+        elif record.get("roastLevel") not in coffee_input.VALID_ROAST_LEVELS:
+            self._send_json({"error": "No roast level saved. Edit the coffee and pick one."},
+                            status=400)
+        else:
+            self._send_recommendation(
+                store.record_to_coffee(record, record.get("bagRoastDate")),
+                record.get("id") or file)
+
+    def _send_recommendation(self, coffee: dict, saved_id: str | None):
         profiles = engine.load_profiles(self.data_dir)
         rec = engine.recommend(coffee, profiles, self.data_dir)
         # Put the generated profile on disk under its own source, so pushing it
@@ -2078,29 +2386,46 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_json({"coffee": coffee, "recommendation": rec, "savedCoffeeId": saved_id})
 
     def _handle_coffee_save(self):
-        """Add a coffee to the list, or merge into it, with no recommendation."""
+        """Add a coffee to the list, or merge into it, with no recommendation.
+
+        `replace` with `id` is the edit screen: what the form shows becomes what
+        is saved, so an emptied box is emptied on disk. Name and roaster stay."""
         form = self._read_json()
+        old = None
+        if form.get("replace"):
+            old = next((c for c in store.list_coffees(self.data_dir)
+                        if c["file"] == form.get("id")), None)
+            if old is None:
+                self._send_json({"error": "That coffee isn't saved any more."}, status=404)
+                return
+            form = {**form, "name": old.get("name", ""), "roaster": old.get("roaster", "")}
         error = None
         if not str(form.get("name") or "").strip():
             error = "Give the coffee a name."
         elif str(form.get("roastLevel") or "").strip().lower() not in coffee_input.VALID_ROAST_LEVELS:
             error = "Pick a roast level."
+        elif old:
+            # Replacing with something unreadable would silently clear the old value.
+            for key, parse, what in (("roastDate", coffee_input.parse_roast_date, "roast date"),
+                                     ("altitude", coffee_input.parse_altitude, "altitude")):
+                text = str(form.get(key) or "").strip()
+                if text and not parse(text):
+                    error = f"I can't read that {what}."
         if error:
             self._send_json({"error": error}, status=400)
             return
         coffee = _coffee_from_form(form)
-        slug = store.record_slug(coffee["name"], coffee.get("roaster", ""))
+        slug = old["file"] if old else store.record_slug(coffee["name"], coffee.get("roaster", ""))
         existed = (self.data_dir / "coffees" / f"{slug}.json").exists()
-        store.save_coffee(self.data_dir, coffee)
-        self._send_json({"id": slug, "existed": existed,
-                         "coffees": store.list_coffees(self.data_dir)})
+        store.save_coffee(self.data_dir, coffee, replace=bool(old), file=slug)
+        self._send_json({"id": slug, "existed": existed, "coffees": _coffees(self.data_dir)})
 
     def _handle_coffee_delete(self):
         body = self._read_json()
         # Say whether it worked. Swallowing the result is how a delete button
         # that never deleted anything looked like a working one for a week.
         deleted = store.delete_coffee(self.data_dir, body.get("id", ""), by_name=False)
-        self._send_json({"deleted": deleted, "coffees": store.list_coffees(self.data_dir)})
+        self._send_json({"deleted": deleted, "coffees": _coffees(self.data_dir)})
 
     def _handle_extract(self):
         body = self._read_json()
