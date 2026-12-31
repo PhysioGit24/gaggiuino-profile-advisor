@@ -154,7 +154,7 @@ sequenceDiagram
     E->>Sh: brew_intent(coffee, temp, yield, freshness, altitude)
     Sh->>Sh: describe() every profile from its phases alone
     Sh-->>E: ranked profiles + per-profile strengths/weaknesses
-    E->>E: Stage 0 — a sane logged shot for this bean overrides the pick
+    E->>E: Stage 0 — a shot you said was good overrides the pick
     E-->>U: profile + params + rationale + two explained alternatives
 ```
 
@@ -354,7 +354,17 @@ data/
   profiles/_raw/<source>/           firmware JSON for each of the above, for pushing
   shots/<coffeeId>.json             {coffeeId, shots:[…]}  (+ _unassigned.json)
   state/active_coffee.json          which coffee the next shot belongs to
+  state/verdicts.json               written by export-verdicts
 ```
+
+A shot also carries `settings` (`profileKey`, a hash of the profile's phases,
+`targetYieldGrams`, `doseGrams`), read from the local profile copy as it starts, so
+an unsynced touchscreen edit isn't seen (the newer of the `pushed` and `stock`
+files wins). Changing the shot's profile nulls them. The answer to "better, same or worse?" is
+`verdict` plus `comparedTo`, fixed when given; `grindSource` says whether the grind
+number was typed or carried over. All are optional: a shot without them is simply
+unanswered. The check and the write share one `jsonfile.lock`, so a shot landing in
+between can't change what an answer refers to.
 
 **Two identities exist and this matters:**
 

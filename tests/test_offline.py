@@ -359,7 +359,7 @@ def test_engine_will_not_learn_from_a_flagged_shot():
     d = pathlib.Path(tempfile.mkdtemp())
     coffee = {"id": "flagged-bean", "name": "Flagged", "roastLevel": "light"}
     good = {"timestamp": "2026-09-05T10:00:00", "profileName": "Zer0",
-            "profileSource": "community", "durationSeconds": 30.0}
+            "profileSource": "community", "durationSeconds": 30.0, "rating": 4}
     shots.save_shot(d, coffee["id"], good)
     assert engine._usable_shot(d, coffee)["profileName"] == "Zer0"
 
@@ -367,7 +367,8 @@ def test_engine_will_not_learn_from_a_flagged_shot():
     shots.save_shot(d, coffee["id"], {**good, "timestamp": "2026-09-05T11:00:00",
                                       "profileName": "Londinium",
                                       "anomalies": ["truncated", "switchLeftOn"]})
-    assert engine._usable_shot(d, coffee) is None, "a flagged shot was reused as a recommendation"
+    assert engine._usable_shot(d, coffee)["profileName"] == "Zer0", \
+        "a flagged shot was reused as a recommendation"
 
 
 class _FakePlug:
@@ -847,6 +848,169 @@ def test_a_fix_for_one_bean_leaves_the_recommendation_alone():
         assert name not in fix, f"applyFix must hand openPush its own bean, not touch {name}"
 
 
+def test_the_fast_limit_is_calibrated_on_whole_shot_length():
+    from advisor import calibrate
+
+    facts = {"durationSeconds": 30.0, "extractionSeconds": 20.0}
+    out = calibrate._diagnose_thresholds([{"rating": 5, "facts": facts}] * 8)
+    assert out["FALLBACK_FAST_SECONDS"]["value"] == 25.5
+    assert "ran 30-30s from start to stop" in out["FALLBACK_FAST_SECONDS"]["observed"]
+    assert "extracted in 20-20s" in out["FALLBACK_SLOW_SECONDS"]["observed"]
+
+
+def test_the_previous_shot_is_the_newest_clean_one_of_the_same_bean():
+    def s(ts, cid="bean", **kw):
+        return {"timestamp": ts, "coffeeId": cid, **kw}
+
+    now = s("2026-09-20T10:00:00+03:00")
+    found = lambda *records, shot=now: (shots.previous_shot(list(records), shot) or {}).get("timestamp")
+    older, newer = s("2026-09-18T10:00:00"), s("2026-09-19T10:00:00+03:00")   # one has no zone
+    assert found(newer, older, now) == newer["timestamp"]
+    assert found(older, s("2026-09-19T10:00:00", anomalies=["truncated"]),
+                 s("2026-09-19T11:00:00", "other"), s("2026-09-21T10:00:00"),
+                 s("garbage"), s(None), s(5)) == older["timestamp"]
+    assert found(s("2026-09-06T10:00:00+03:00")) == "2026-09-06T10:00:00+03:00"
+    assert found(s("2026-09-06T09:59:00+03:00")) is None
+    assert found(older, shot=s("garbage")) is None
+    for cid in (None, shots.UNASSIGNED):
+        assert found(s("2026-09-19T10:00:00", cid), shot=s(now["timestamp"], cid)) is None
+
+
+def test_recent_summaries_carry_the_answer_and_the_shot_before():
+    d = pathlib.Path(tempfile.mkdtemp())
+    shots.save_shot(d, "bean", {"timestamp": "2026-09-19T10:00:00", "durationSeconds": 26.0,
+                                "finalWeightGrams": 36.0, "grindSetting": "12",
+                                "diagnosis": {"change": "grind_finer"}})
+    shots.save_shot(d, "bean", {"timestamp": "2026-09-20T10:00:00", "verdict": "better",
+                                "comparedTo": "2026-09-19T10:00:00", "grindSource": "typed"})
+    new, old = shots.recent_summaries(d)
+    assert (new["verdict"], new["comparedTo"], new["grindSource"]) == (
+        "better", "2026-09-19T10:00:00", "typed")
+    assert new["previous"] == {"timestamp": "2026-09-19T10:00:00", "durationSeconds": 26.0,
+                               "yieldGrams": 36.0, "grindSetting": "12",
+                               "grindChangeAdvised": True}
+    assert old["verdict"] is old["comparedTo"] is old["grindSource"] is old["previous"] is None
+    # A typed yield beats the scale's, as on the page.
+    shots.annotate_shot(d, old["timestamp"], yieldGrams=34.5, diagnosis={"change": None})
+    previous = shots.recent_summaries(d)[0]["previous"]
+    assert previous["yieldGrams"] == 34.5 and previous["grindChangeAdvised"] is False
+
+
+def _set(grind="12", temp=93.0, dose=18.0, target=36.0, key="abc", **kw):
+    return {"grindSetting": grind, "targetTemperatureC": temp,
+            "settings": {"doseGrams": dose, "targetYieldGrams": target, "profileKey": key}, **kw}
+
+
+def test_changed_lists_differences_and_keeps_unknown_apart():
+    assert shots.changed(_set(), _set(grind="12.0")) == {"changed": [], "unknown": []}
+    assert shots.changed(_set(grind=12), _set()) == {"changed": [], "unknown": []}
+    got = shots.changed(_set(grind="11", key="123e4"), _set(dose=None, key="1230000"))
+    assert got == {"changed": [{"what": "grind", "from": "12", "to": "11"},
+                               {"what": "profile", "from": "1230000", "to": "123e4"}],
+                   "unknown": ["dose"]}
+    assert shots.changed(_set(), _set(grind=None))["unknown"] == ["grind"]
+    assert shots.changed({}, {}) == {"changed": [], "unknown": [
+        "grind", "temperature", "dose", "targetYield", "profile"]}
+
+
+def _export(d, *extra):
+    import contextlib
+    import io
+
+    import httpx
+
+    from advisor import cli
+
+    def refuse(*a, **kw):
+        raise AssertionError("the export talked to the machine")
+
+    out, argv, send = io.StringIO(), sys.argv, httpx.Client.send
+    sys.argv = ["recommend", "export-verdicts", "--data-dir", str(d), *extra]
+    httpx.Client.send = refuse
+    try:
+        with contextlib.redirect_stdout(out):
+            cli.main()
+    finally:
+        sys.argv, httpx.Client.send = argv, send
+    return out.getvalue()
+
+
+def test_export_counts_a_mixed_log():
+    d = pathlib.Path(tempfile.mkdtemp())
+    store.save_coffee(d, {"name": "one", "roastLevel": "light"})
+    at = lambda day: f"2026-09-{day:02d}T10:00:00+03:00"
+    answer = lambda day, **kw: {"timestamp": at(day), "verdict": "better",
+                                "comparedTo": at(day - 1), **kw}
+    for cid, shot in (
+        ("one", _set(timestamp=at(1))),
+        ("one", _set(grind="11", **answer(2), trace={"t": [0]})),     # usable
+        ("one", _set(grind="11", **answer(3))),                       # nothing changed
+        ("one", _set(grind=None, temp=94.0, **answer(4))),            # grind unknown
+        ("one", _set(timestamp=at(5))),                               # not answered
+        ("one", _set(**{**answer(6), "comparedTo": at(20)})),         # compared shot gone
+        ("one", {"grindSetting": "9", **answer(7)}),                  # no settings
+        ("two", _set(timestamp=at(1))),                               # first of its bean
+        (None, _set(timestamp=at(9))),
+    ):
+        shots.save_shot(d, cid, shot)
+    said = _export(d)
+    for line in ("could be answered: 5", "answered: 4", "usable: 1", "beans covered: 1"):
+        assert line in said, said
+    doc = json.loads((d / "state" / "verdicts.json").read_text())
+    assert [p["usable"] for p in doc["pairs"]] == [True, False, False]
+    pair = doc["pairs"][0]
+    assert (pair["beanId"], pair["roastLevel"], pair["verdict"]) == ("one", "light", "better")
+    assert pair["shot"]["grindSetting"] == "11" and pair["comparedTo"]["grindSetting"] == "12"
+    assert pair["changed"] == [{"what": "grind", "from": "12", "to": "11"}]
+    assert "trace" not in json.dumps(doc)
+
+
+def test_export_of_an_empty_log_and_a_bad_path():
+    d = pathlib.Path(tempfile.mkdtemp())
+    out = d / "here.json"
+    said = _export(d, "--out", str(out))
+    assert "could be answered: 0" in said and "beans covered: 0" in said
+    assert json.loads(out.read_text())["pairs"] == []
+    for bad in (d / "missing" / "x.json", d):
+        try:
+            _export(d, "--out", str(bad))
+        except SystemExit as exc:
+            assert "Can't write" in str(exc.code), exc.code
+        else:
+            raise AssertionError(f"wrote to {bad}")
+    assert not (d / "missing").exists()
+
+
+def test_correcting_the_profile_forgets_the_old_settings():
+    d = pathlib.Path(tempfile.mkdtemp())
+    had = {"profileKey": "abc", "targetYieldGrams": 36.0, "doseGrams": 18}
+    shots.save_shot(d, "bean", {"timestamp": "1", "profileName": "A", "settings": had})
+    shots.save_shot(d, "bean", {"timestamp": "2", "profileName": "A"})
+    assert shots.annotate_shot(d, "1", profileName="A", rating=4)["settings"] == had
+    assert shots.annotate_shot(d, "1", profileName="B")["settings"] == dict.fromkeys(had)
+    assert "settings" not in shots.annotate_shot(d, "2", profileName="B")
+
+
+def test_a_grind_given_on_the_command_line_is_typed():
+    import contextlib
+    import io
+
+    from advisor import cli
+
+    d = pathlib.Path(tempfile.mkdtemp())
+    shots.save_shot(d, "bean", {"timestamp": "1", "grindSetting": "9", "grindSource": "carried"})
+    argv = sys.argv
+    try:
+        for grind, expected in (("12", ("12", "typed")), ("", (None, None))):
+            sys.argv = ["recommend", "diagnose", "--data-dir", str(d), "--grind", grind]
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.main()
+            (saved,) = shots.list_shots(d)
+            assert (saved.get("grindSetting"), saved.get("grindSource")) == expected, saved
+    finally:
+        sys.argv = argv
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
@@ -859,10 +1023,6 @@ def _run():
             print(f"  FAIL  {fn.__name__}: {exc}")
     print(f"\n{len(fns) - failed}/{len(fns)} offline tests passed.")
     return failed == 0
-
-
-if __name__ == "__main__":
-    sys.exit(0 if _run() else 1)
 
 
 # ── the clock ───────────────────────────────────────────────────────────────
@@ -1377,7 +1537,7 @@ def test_every_gate_asks_the_same_question():
     shot gets diagnosed but silently skipped for calibration."""
     import ast
 
-    for module, fn_name in (("diagnose", "diagnose"), ("engine", "_usable_shot"),
+    for module, fn_name in (("diagnose", "diagnose"), ("shots", "best_known"),
                             ("calibrate", "_observations")):
         src = (ROOT / "src" / "advisor" / f"{module}.py").read_text()
         fn = next(n for n in ast.walk(ast.parse(src))
@@ -1813,3 +1973,7 @@ def test_the_screen_says_these_are_directions_not_promises():
     assert "difference from the one above" in web._PAGE
     assert "grind moves the cup further" in web._PAGE
     assert 'id="simRef"' in web._PAGE, "you must be able to change what you compare against"
+
+
+if __name__ == "__main__":
+    sys.exit(0 if _run() else 1)

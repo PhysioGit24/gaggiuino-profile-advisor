@@ -25,6 +25,9 @@ that tastes sour is channeling, a slow shot that tastes bitter is too fine.
 Identical traces, opposite advice. So taste words are mined from the shot's
 notes; with none, the diagnosis stays on flow and says so rather than guessing.
 
+**A shot you liked needs no fixing.** Rated 4 or 5 with no complaint in the
+notes, it is left alone whatever the clock or the curve say.
+
 Thresholds are named constants with the reasoning attached. There is very little
 real trace data yet, so expect to tune them — the tests pin behaviour against
 synthetic traces, not these numbers.
@@ -531,6 +534,13 @@ def diagnose(
             confidence="high" if facts["channeling"] else "medium",
         )
 
+    # A shot you liked needs no fixing, whatever the clock or the curve say.
+    rating = shot.get("rating")
+    if isinstance(rating, (int, float)) and rating >= 4 \
+            and not taste & {"sour", "bitter", "astringent", "thin", "flat"}:
+        return result(None, "You liked this one, so keep everything where it is.",
+                      [_timing_line(facts, target)], confidence="high")
+
     fast, slow = _is_fast(facts, target, th), _is_slow(facts, target, th)
 
     if fast:
@@ -700,6 +710,13 @@ def _clock(facts: dict[str, Any]) -> float:
 
 
 def _is_fast(facts: dict[str, Any], target: float | None, th: dict | None = None) -> bool:
+    """Running fast: the curve's word on a stepped profile, else commanded flow,
+    else the length of the whole shot.
+
+    Not the time since the first drop, which called a normal 27 s shot fast. So a
+    shot that soaks 14 s and then gushes for 10 s is no longer called fast;
+    missing that one beats wrong advice on a normal shot.
+    """
     th = th or thresholds()
     if facts.get("curve"):
         return facts["curve"]["verdict"] == "finer"
@@ -707,7 +724,7 @@ def _is_fast(facts: dict[str, Any], target: float | None, th: dict | None = None
     if commanded and actual:
         return actual > commanded * th["FLOW_FAST"]
     # Pressure-controlled profile: fall back to the clock.
-    return bool(actual and _clock(facts) < th["FALLBACK_FAST_SECONDS"]
+    return bool(actual and facts["durationSeconds"] < th["FALLBACK_FAST_SECONDS"]
                 and (not target or facts["yieldGrams"] >= target * 0.9))
 
 
@@ -730,7 +747,7 @@ def _timing_line(facts: dict[str, Any], target: float | None) -> str:
     if facts["firstDropSeconds"] is not None:
         bits.append(f"first drop at {facts['firstDropSeconds']:g}s")
     # Say the basis out loud when it differs from the total, because it is what
-    # the fast/slow judgement is actually made against.
+    # the slow judgement is actually made against.
     if facts["extractionSeconds"] and facts["extractionSeconds"] != facts["durationSeconds"]:
         bits.append(f"{facts['extractionSeconds']:g}s of that extracting")
     if facts["avgFlowGs"]:

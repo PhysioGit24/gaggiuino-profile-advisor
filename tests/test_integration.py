@@ -19,7 +19,7 @@ import httpx  # noqa: E402
 import mock_gaggiuino  # noqa: E402
 from datetime import timedelta  # noqa: E402
 
-from advisor import capture, clock, machine, shots  # noqa: E402
+from advisor import capture, clock, machine, shots, sync  # noqa: E402
 
 ROOT = HERE.parent
 BLOOMING_RAW = ROOT / "data" / "profiles" / "_raw" / "community" / "Blooming_espresso.json"
@@ -235,6 +235,106 @@ def test_capture_records_a_simulated_shot():
     assert all(v is None for v in s["trace"]["flow"]), "firmware 15a737d reports no flow"
 
 
+def test_a_shot_after_a_push_records_the_pushed_dose_and_yield():
+    httpd, host = mock_gaggiuino.start_in_thread()
+    # The mock's status always names this profile, so the push has to keep the name.
+    httpd.state.profiles.clear()
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    raw = json.loads(BLOOMING_RAW.read_text())
+    machine._save_both(data_dir, "community", raw["name"],
+                       sync.normalize_profile(raw, "community"), raw)
+    pushed = machine.push_prepared(machine.prepare_push(
+        host, data_dir, "community", raw["name"], params={"doseGrams": 17.5, "yieldGrams": 45}))
+    assert pushed["status"] == "pushed", pushed
+
+    capture.MIN_SHOT_SECONDS, capture.END_GRACE, capture.START_SAMPLES = 0.3, 0.4, 1
+    w = capture.Watcher(data_dir, host, idle_interval=0.1, active_interval=0.1)
+    w.start()
+    httpx.post(f"http://{host}/_sim/brew")
+    deadline = time.time() + 6
+    while not shots.list_shots(data_dir) and time.time() < deadline:
+        time.sleep(0.2)
+    w.stop()
+
+    (s,) = shots.list_shots(data_dir)
+    assert s["settings"]["doseGrams"] == 17.5 and s["settings"]["targetYieldGrams"] == 45, s["settings"]
+    assert len(s["settings"]["profileKey"]) == 12
+
+
+def _finished_shot(data_dir, profile_name, truncated=False):
+    """The record saved for a shot started with `profile_name` on the machine."""
+    w = capture.Watcher(data_dir, "127.0.0.1:9")
+    meta = w._start_meta({"profileName": profile_name})
+    builder = capture._ShotBuilder()
+    for i in range(300):
+        builder.add({"pressure": 9.0, "temperature": 93.0, "weight": i / 10, "flow": None},
+                    now=i / 10)
+    w._finish(builder, meta, truncated=truncated)
+    (saved,) = shots.list_shots(data_dir)
+    return saved
+
+
+def test_settings_are_unknown_rather_than_guessed():
+    nothing = {"profileKey": None, "targetYieldGrams": None, "doseGrams": None}
+    assert _finished_shot(pathlib.Path(tempfile.mkdtemp()), "Never synced")["settings"] == nothing
+
+
+def test_a_target_yield_of_zero_is_none_set():
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    raw = json.loads(BLOOMING_RAW.read_text())
+    profile = {**sync.normalize_profile(raw, "community"), "targetWeightGrams": 0}
+    machine._save_both(data_dir, "community", raw["name"], profile, raw)
+    assert _finished_shot(data_dir, raw["name"])["settings"]["targetYieldGrams"] is None
+
+
+def test_the_profile_key_ignores_dose_and_yield_and_survives_truncation():
+    raw = json.loads(BLOOMING_RAW.read_text())
+    keys = []
+    for target, truncated in ((36, False), (45, True)):
+        data_dir = pathlib.Path(tempfile.mkdtemp())
+        profile = {**sync.normalize_profile(raw, "community"), "targetWeightGrams": target}
+        machine._save_both(data_dir, "community", raw["name"], profile, {**raw, "recipe": {}})
+        saved = _finished_shot(data_dir, raw["name"], truncated)
+        assert saved["settings"]["targetYieldGrams"] == target
+        assert saved["settings"]["doseGrams"] is None
+        keys.append(saved["settings"]["profileKey"])
+    assert saved["anomalies"] == ["truncated"] and keys[0] == keys[1]
+
+
+def test_the_newer_of_the_pushed_and_stock_copies_gives_the_settings():
+    import os
+
+    raw = json.loads(BLOOMING_RAW.read_text())
+    profile = sync.normalize_profile(raw, "community")
+    for newer, expected in (("stock", 40), ("pushed", 45)):
+        data_dir = pathlib.Path(tempfile.mkdtemp())
+        for source, grams, dose in (("pushed", 45, 18), ("stock", 40, 16)):
+            machine._save_both(data_dir, source, raw["name"],
+                               {**profile, "targetWeightGrams": grams},
+                               {**raw, "recipe": {"coffeeIn": dose}})
+            path = data_dir / "profiles" / source / machine.safe_filename(raw["name"])
+            os.utime(path, (2000, 2000) if source == newer else (1000, 1000))
+        settings = _finished_shot(data_dir, raw["name"])["settings"]
+        assert settings["targetYieldGrams"] == expected, (newer, settings)
+        assert settings["doseGrams"] == (16 if newer == "stock" else 18)
+        assert machine.resolve_profile(data_dir, "machine", raw["name"])["targetWeightGrams"] == 45
+
+
+def test_a_failed_settings_lookup_still_saves_the_shot():
+    real = machine.load_profile_file
+
+    def boom(*a):
+        raise OSError("unreadable")
+
+    machine.load_profile_file = boom
+    try:
+        saved = _finished_shot(pathlib.Path(tempfile.mkdtemp()), "Blooming espresso")
+    finally:
+        machine.load_profile_file = real
+    assert saved["profileName"] == "Blooming espresso"
+    assert set(saved["settings"].values()) == {None}
+
+
 def test_capture_samples_fast_and_evenly():
     """Diagnosis differentiates the weight curve to recover flow, so sample rate
     is the limit on how well a shot can be read. Two self-inflicted problems used
@@ -418,6 +518,95 @@ def test_rating_a_shot_replaces_its_automatic_diagnosis():
         (saved,) = shots.list_shots(data_dir)
         assert saved["diagnosis"]["headline"] == r.json()["diagnosis"]["headline"] != "old"
         assert saved["diagnosis"]["evidence"] and "facts" not in saved["diagnosis"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_verdict_is_saved_changed_cleared_and_checked():
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from advisor import web
+
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    first, second = "2026-09-19T10:00:00+03:00", "2026-09-20T10:00:00+03:00"
+    shots.save_shot(data_dir, "bean", {"timestamp": first})
+    shots.save_shot(data_dir, "bean", {"timestamp": second})
+    touched = []
+    power = type("P", (), {"touch": lambda self: touched.append(1),
+                           "snapshot": lambda self: {"configured": False}})()
+    handler = type("H", (web._Handler,), {"data_dir": data_dir, "machine_host": "127.0.0.1:9",
+                                          "power": power})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def post(path="verdict", **body):
+        return httpx.post(f"{base}/api/shots/{path}", json=body)
+
+    def saved(ts=second):
+        rec = next(s for s in shots.list_shots(data_dir) if s["timestamp"] == ts)
+        return {k: rec[k] for k in ("verdict", "comparedTo", "grindSetting", "grindSource") if k in rec}
+
+    answer = {"timestamp": second, "verdict": "better", "comparedTo": first}
+    # The page names the compared shot's day by these, not by the browser's clock.
+    today, yesterday = httpx.get(f"{base}/api/machine").json()["days"]
+    assert today == str(clock.today()) and yesterday == str(clock.today() - timedelta(days=1))
+    try:
+        r = post(**answer, grindSetting="12", grindSource="carried")
+        assert r.status_code == 200 and r.json()["ok"], r.text
+        assert r.json()["recentShots"][0]["verdict"] == "better"
+        assert saved() == {"verdict": "better", "comparedTo": first,
+                           "grindSetting": "12", "grindSource": "carried"}
+        assert touched
+        # Changing the answer doesn't relabel the number.
+        assert post(**{**answer, "verdict": "worse"}, grindSetting="12").status_code == 200
+        assert saved()["verdict"] == "worse" and saved()["grindSource"] == "carried"
+        assert post(timestamp=second, verdict=None).status_code == 200
+        assert saved() == {"grindSetting": "12", "grindSource": "carried"}
+
+        assert post("rate", timestamp=second, grindSetting="11", grindSource="typed").status_code == 200
+        assert saved() == {"grindSetting": "11", "grindSource": "typed"}
+        assert post("rate", timestamp=second, grindSetting="11").status_code == 200
+        assert saved()["grindSource"] == "typed"
+        assert post("rate", timestamp=second, grindSetting="9", grindSource="guess").status_code == 400
+        assert saved()["grindSetting"] == "11"
+        assert post("rate", timestamp=second, grindSetting="").status_code == 200
+        assert saved() == {}
+
+        # The grind's own Save sends nothing else, so nothing else changes.
+        kept = {"rating": 4, "notes": "sweet", "yieldGrams": 36.5, "profileName": "Zer0"}
+        assert post("rate", timestamp=second, **kept).status_code == 200
+        assert post("rate", timestamp=second, grindSetting="8", grindSource="typed").status_code == 200
+        rec = shots.list_shots(data_dir)[0]
+        assert {k: rec[k] for k in kept} == kept and rec["grindSetting"] == "8"
+        assert post("rate", timestamp=second, grindSetting="").status_code == 200
+
+        for bad, status in (
+            ({**answer, "verdict": "great"}, 400),
+            ({**answer, "verdict": ["better"]}, 400),
+            ({**answer, "comparedTo": 5}, 400),
+            ({**answer, "timestamp": 5}, 400),
+            ({**answer, "grindSource": "guess"}, 400),
+            ({**answer, "grindSetting": ["12"]}, 400),
+            ({"timestamp": second}, 400),                       # no verdict at all
+            ({**answer, "timestamp": "2026-01-01T00:00:00"}, 404),
+            ({**answer, "timestamp": first}, 400),              # nothing before it
+            ({**answer, "comparedTo": "2026-09-18T10:00:00"}, 409),
+        ):
+            r = post(**bad)
+            assert r.status_code == status and r.json()["error"], (bad, r.text)
+        for raw in (b"[1]", b"{not json", b""):
+            assert httpx.post(f"{base}/api/shots/verdict", content=raw).status_code == 400, raw
+        r = post(**{**answer, "comparedTo": None})
+        assert r.json()["error"] == "A newer shot came in. Check which one you're comparing."
+        r = httpx.post(f"{base}/api/shots/verdict", json=answer,
+                       headers={"Origin": "http://evil.example"})
+        assert r.status_code == 403
+        assert saved() == {}
+        # Clearing works with nothing to compare with.
+        assert post(timestamp=first, verdict=None).status_code == 200
     finally:
         httpd.shutdown()
         httpd.server_close()
@@ -615,7 +804,7 @@ def test_pushing_from_the_web_page_end_to_end():
         # itself be pushed again although the shot calls its source "machine".
         shots.save_shot(data_dir, saved, {"timestamp": "2026-12-01T09:00:00+02:00",
                                           "profileName": "Guji · Tsuk", "profileSource": "machine",
-                                          "durationSeconds": 30})
+                                          "durationSeconds": 30, "rating": 4})
         _, again = post("/api/recommend", **bean)
         rec = again["recommendation"]
         assert rec["suggestedTemperatureC"] == 90

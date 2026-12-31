@@ -10,6 +10,9 @@ explicit confirm — the same "print the diff, ask, then push" contract.
 
 There is no login, so every POST is checked for where it came from: see `refusal`.
 
+After a shot the page asks one question, better, same or worse than the last
+one; rating and notes are under "More".
+
 The page has a coffee library (reuse a previously-searched bean by name). It is
 English only, but names render with dir="auto" so Hebrew displays correctly.
 """
@@ -22,10 +25,11 @@ import pathlib
 import threading
 import time
 import urllib.parse
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from advisor import (calibrate, capture, coffee_input, diagnose, engine, machine, power,
-                     prefs, preview, shots, store, sync, vision)
+from advisor import (calibrate, capture, clock, coffee_input, diagnose, engine, jsonfile,
+                     machine, power, prefs, preview, shots, store, sync, vision)
 
 # Reject decoded request bodies larger than this (base64 image uploads).
 _MAX_BODY_BYTES = 12 * 1024 * 1024
@@ -153,6 +157,15 @@ _PAGE = """<!doctype html>
     letter-spacing:.09em; margin:12px 0 4px; }
 
   /* rating */
+  .vrow { display:flex; gap:8px; margin-bottom:10px; }
+  .vbtn { flex:1; min-height:44px; border:1px solid var(--line); font-weight:600; }
+  .vbtn[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); background:rgba(224,139,62,.1); }
+  .vbtn:disabled { opacity:.45; cursor:default; }
+  .grindrow { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .grindrow input.grind { width:130px; }
+  .gsave { min-height:44px; }
+  .more { margin-top:4px; }
+  .more summary { line-height:44px; cursor:pointer; color:var(--muted); font-weight:600; font-size:13px; }
   .stars { display:flex; gap:7px; }
   .star { width:38px; height:38px; border:1px solid var(--line); color:var(--muted);
     font-size:14px; font-weight:700; }
@@ -160,7 +173,6 @@ _PAGE = """<!doctype html>
   .actrow { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
   .rrow { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
   .rrow input.notes { flex:1; min-width:150px; }
-  .rrow input.grind { max-width:92px; }
   .rrow input.yield { max-width:86px; }
   .profrow { display:flex; gap:8px; align-items:center; margin-top:10px; }
   .profrow select { flex:1; min-width:0; }
@@ -1097,6 +1109,7 @@ async function refresh() {
 
   // hero + shots
   const shots = d.recentShots || [];
+  days = d.days || [];
   latestShot = shots[0] || null;
   if (d.capturing) {
     setHero(d.shotElapsedSeconds != null ? d.shotElapsedSeconds.toFixed(0) : "—",
@@ -1122,9 +1135,9 @@ let activeCoffeeId = null;   // what the server says is being brewed
 let lastShots = [];
 function renderShots(shots) {
   lastShots = shots;
-  const sig = JSON.stringify([[...handled].length, shots.map(s =>
+  const sig = JSON.stringify([[...handled].length, days, shots.map(s =>
     [s.timestamp, s.rating, s.notes, s.grindSetting, s.yieldGrams, s.profileName,
-     s.coffeeId, handled.has(s.timestamp), s.diagnosis && s.diagnosis.headline])]);
+     s.grindSource, s.verdict, s.comparedTo, s.previous, s.coffeeId, handled.has(s.timestamp), s.diagnosis && s.diagnosis.headline])]);
   const typing = document.activeElement &&
     (document.activeElement.closest("#shotList") || document.activeElement.closest("#lastShot"));
   if (sig === shotSig || typing) return;
@@ -1164,24 +1177,103 @@ const endedLine = s => {
   return `<div class="muted" style="font-size:11px; margin-top:4px">${esc(text + cut)}</div>`;
 };
 
-function rateBlock(s) {
+// Typed but not saved, by shot: a redraw or a verdict tap must not lose it.
+const drafts = new Map();
+const draft = ts => drafts.get(ts) || {};
+const moreOpen = new Map();
+
+// Today and yesterday in the brewing timezone, from the server: the browser may
+// be in another one, and timestamps are sliced here, never parsed.
+let days = [];
+
+function fmtWhen(ts) {
+  const d = String(ts || "").slice(0, 10);
+  return `${d === days[0] ? "today" : d === days[1] ? "yesterday" : d} ${fmtClock(ts)}`;
+}
+
+function comparedLine(p) {
+  const cup = [p.yieldGrams ? `${p.yieldGrams.toFixed(0)} g` : "",
+               p.durationSeconds != null ? `in ${p.durationSeconds.toFixed(0)} s` : ""]
+    .filter(Boolean).join(" ");
+  return [fmtWhen(p.timestamp), cup].filter(Boolean).join(", ");
+}
+
+function verdictRow(s) {
   const ts = esc(s.timestamp || "");
-  return `<div class="muted" style="margin-bottom:7px">How was it?</div>
-    <div class="stars">${[1,2,3,4,5].map(n =>
-      `<button class="star${s.rating === n ? " on" : ""}" data-ts="${ts}" data-rate="${n}">${n}</button>`).join("")}</div>
-    <div class="rrow">
-      <input class="notes" data-ts="${ts}" dir="auto" placeholder="sour? bitter? thin?" value="${esc(s.notes || "")}">
-      <input class="grind" data-ts="${ts}" dir="ltr" placeholder="grind" value="${esc(s.grindSetting || "")}">
-      <input class="yield num" data-ts="${ts}" dir="ltr" inputmode="decimal"
-             placeholder="${s.finalWeightGrams ? "yield g" : "yield g — type it"}"
-             value="${s.yieldGrams != null ? esc(s.yieldGrams) : ""}">
-      <button class="btn primary rsave" data-ts="${ts}">Save &amp; update</button>
-      <button class="btn rchart" data-ts="${ts}">curve</button>
-    </div>
-    <div class="profrow">
-      <span class="lbl">on profile</span>
-      <select class="prof" data-ts="${ts}" dir="auto">${profileOptions(s.profileName)}</select>
-    </div>`;
+  if (!s.coffeeId || s.coffeeId === "_unassigned")
+    return `<div class="muted" style="margin-bottom:10px">Assign this shot to a coffee to compare it.</div>
+      <button class="btn assignBtn" data-ts="${ts}" style="margin-bottom:10px">Assign to the active coffee</button>`;
+  const p = s.previous;
+  if (!p) return `<div class="muted" style="margin-bottom:10px">No recent shot of this coffee to compare with. Next time I'll ask how it compares.</div>`;
+  return `<div style="margin-bottom:8px">How was it next to ${esc(comparedLine(p))}?</div>
+    <div class="vrow" role="group" aria-label="Compared with that shot">${
+      [["better", "Better"], ["same", "Same"], ["worse", "Worse"]].map(([v, label]) =>
+        `<button class="vbtn" data-ts="${ts}" data-verdict="${v}" aria-pressed="${
+          s.verdict === v && s.comparedTo === p.timestamp}">${label}</button>`).join("")}</div>`;
+}
+
+// The box opens with the shot's own number, else last time's, unless last
+// time's advice was to move the grinder: then an old number is likely wrong.
+function grindRow(s) {
+  const ts = esc(s.timestamp || ""), p = s.previous || {};
+  const own = s.grindSetting || "", {grind: typed, emptied} = draft(s.timestamp);
+  const carried = own || emptied || p.grindChangeAdvised ? "" : p.grindSetting || "";
+  const value = typed ?? (own || carried);
+  const same = typed === undefined && (carried || (own && s.grindSource === "carried"));
+  const hint = !own && p.grindChangeAdvised && p.grindSetting ? `was ${p.grindSetting} — now?` : "grind";
+  return `<div class="grindrow"><label class="grindrow"><span class="muted">Grind</span>
+      <input class="grind" data-ts="${ts}" dir="ltr" placeholder="${esc(hint)}" value="${esc(value)}"></label>
+    <button class="btn gsave" data-ts="${ts}"${unsaved(s, typed) ? "" : " hidden"}>Save</button>
+    <span class="muted samelast">${same ? "same as last time" : ""}</span></div>`;
+}
+
+const unsaved = (s, typed) => typed !== undefined && typed.trim() !== (s.grindSetting || "");
+
+// After a save. A box you emptied stays empty: last time's number mustn't come
+// back and be saved as carried.
+function grindSaved(ts) {
+  const d = {...draft(ts)};
+  if (d.grind !== undefined && !d.grind.trim()) d.emptied = true;
+  delete d.grind;
+  drafts.set(ts, d);
+}
+
+// What a save sends about the grind. An untouched empty box sends nothing.
+function grindFields(scope, s) {
+  const value = scope.querySelector(`.grind[data-ts="${s.timestamp}"]`).value.trim();
+  const own = s.grindSetting || "";
+  if (!value) return own ? {grindSetting: ""} : {};
+  if (value === own) return {grindSetting: value};
+  return {grindSetting: value,
+          grindSource: draft(s.timestamp).grind === undefined ? "carried" : "typed"};
+}
+
+function rateBlock(s) {
+  const ts = esc(s.timestamp || ""), d = draft(s.timestamp);
+  const rating = d.rating ?? s.rating;
+  const open = moreOpen.get(s.timestamp) ?? !!(s.rating || s.notes);
+  return `${verdictRow(s)}
+    ${grindRow(s)}
+    <details class="more" data-ts="${ts}"${open ? " open" : ""}>
+      <summary>More</summary>
+      <div class="muted" style="margin-bottom:7px">How was it?</div>
+      <div class="stars">${[1,2,3,4,5].map(n =>
+        `<button class="star${rating === n ? " on" : ""}" data-ts="${ts}" data-rate="${n}">${n}</button>`).join("")}</div>
+      <div class="rrow">
+        <input class="notes" data-ts="${ts}" dir="auto" placeholder="sour? bitter? thin?" value="${esc(d.notes ?? s.notes ?? "")}">
+        <input class="yield num" data-ts="${ts}" dir="ltr" inputmode="decimal"
+               placeholder="${s.finalWeightGrams ? "yield g" : "yield g — type it"}"
+               value="${esc(d.yield ?? s.yieldGrams ?? "")}">
+      </div>
+      <div class="profrow">
+        <span class="lbl">on profile</span>
+        <select class="prof" data-ts="${ts}" dir="auto">${profileOptions(d.prof ?? s.profileName)}</select>
+      </div>
+      <div class="rrow">
+        <button class="btn primary rsave" data-ts="${ts}">Save &amp; update</button>
+      </div>
+    </details>
+    <div class="rrow"><button class="btn rchart" data-ts="${ts}">curve</button></div>`;
 }
 
 // Filled by loadProfiles(); until then the select still offers the shot's own
@@ -1258,7 +1350,6 @@ function renderShotList(arr) {
       <div class="detail" id="d-${ts}" hidden>
         ${flagLine(s)}
         <div class="muted" style="margin-bottom:8px" dir="auto">${esc(s.coffeeName || s.coffeeId || "")} · ${esc(s.profileName || "")}</div>
-        ${s.coffeeId === "_unassigned" ? `<button class="btn assignBtn" data-ts="${ts}" style="margin-bottom:10px">Assign to the active coffee</button>` : ""}
         ${rateBlock(s)}
         ${verdictBlock(s, false)}
         ${handled.has(s.timestamp) && arr[0] === s
@@ -1282,11 +1373,25 @@ function renderShotList(arr) {
 
 function wireShot(scope, s) {
   const ts = s.timestamp;
+  const keep = (key, value) => drafts.set(ts, {...draft(ts), [key]: value});
+  for (const [cls, key] of [["grind","grind"], ["notes","notes"], ["yield","yield"], ["prof","prof"]])
+    scope.querySelectorAll(`.${cls}[data-ts="${ts}"]`).forEach(x => x.oninput = () => {
+      keep(key, x.value);
+      if (key !== "grind") return;
+      const row = x.closest("div");
+      row.querySelector(".samelast").textContent = "";
+      row.querySelector(".gsave").hidden = !unsaved(s, x.value);
+    });
   scope.querySelectorAll(`.star[data-ts="${ts}"]`).forEach(b => b.onclick = () => {
     scope.querySelectorAll(`.star[data-ts="${ts}"]`).forEach(x => x.classList.remove("on"));
     b.classList.add("on");
+    keep("rating", Number(b.getAttribute("data-rate")));
   });
-  scope.querySelectorAll(`.rsave[data-ts="${ts}"]`).forEach(b => b.onclick = () => rateShot(scope, ts, b));
+  scope.querySelectorAll(`.more[data-ts="${ts}"] summary`).forEach(x =>
+    x.onclick = () => moreOpen.set(ts, !x.parentNode.open));
+  scope.querySelectorAll(`.vbtn[data-ts="${ts}"]`).forEach(b => b.onclick = () => saveVerdict(scope, s, b));
+  scope.querySelectorAll(`.gsave[data-ts="${ts}"]`).forEach(b => b.onclick = () => saveGrind(scope, s, b));
+  scope.querySelectorAll(`.rsave[data-ts="${ts}"]`).forEach(b => b.onclick = () => rateShot(scope, s, b));
   scope.querySelectorAll(`.rchart[data-ts="${ts}"]`).forEach(b => b.onclick = () => toggleChart(ts));
   scope.querySelectorAll(`.assignBtn[data-ts="${ts}"]`).forEach(b => b.onclick = () => assignShot(ts));
   scope.querySelectorAll(`.applyFix[data-ts="${ts}"]`).forEach(b => b.onclick = () => applyFix(s));
@@ -1294,12 +1399,50 @@ function wireShot(scope, s) {
   scope.querySelectorAll(`.reopenShot[data-ts="${ts}"]`).forEach(b => b.onclick = () => unmarkHandled(ts));
 }
 
-async function rateShot(scope, ts, btn) {
+// Redraw after a save, even though the tap left focus inside the card.
+async function redraw() {
+  if (document.activeElement) document.activeElement.blur();
+  shotSig = null;
+  await refresh();
+}
+
+async function saveVerdict(scope, s, btn) {
+  const all = scope.querySelectorAll(`.vbtn[data-ts="${s.timestamp}"]`);
+  all.forEach(b => b.disabled = true);
+  const body = {timestamp: s.timestamp,
+    verdict: btn.getAttribute("aria-pressed") === "true" ? null : btn.getAttribute("data-verdict"),
+    comparedTo: s.previous.timestamp, ...grindFields(scope, s)};
+  try {
+    const j = await (await fetch("/api/shots/verdict", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)})).json();
+    if (j.error) alert(j.error);
+    else grindSaved(s.timestamp);
+  } catch (e) { alert(String(e)); }
+  await redraw();
+  all.forEach(b => b.disabled = false);
+}
+
+// Only the grind, so it can be kept without answering or opening "More".
+async function saveGrind(scope, s, btn) {
+  btn.disabled = true;
+  try {
+    const j = await (await fetch("/api/shots/rate", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({timestamp: s.timestamp, ...grindFields(scope, s)})})).json();
+    if (j.error) alert(j.error);
+    else grindSaved(s.timestamp);
+  } catch (e) { alert(String(e)); }
+  await redraw();
+  btn.disabled = false;
+}
+
+async function rateShot(scope, s, btn) {
+  const ts = s.timestamp;
   const on = scope.querySelector(`.star[data-ts="${ts}"].on`);
   const body = {timestamp: ts,
     rating: on ? Number(on.getAttribute("data-rate")) : null,
     notes: (scope.querySelector(`.notes[data-ts="${ts}"]`) || {}).value ?? null,
-    grindSetting: (scope.querySelector(`.grind[data-ts="${ts}"]`) || {}).value ?? null,
+    ...grindFields(scope, s),
     yieldGrams: (scope.querySelector(`.yield[data-ts="${ts}"]`) || {}).value ?? null,
     profileName: (scope.querySelector(`.prof[data-ts="${ts}"]`) || {}).value ?? null};
   const label = btn.textContent; btn.disabled = true; btn.textContent = "…";
@@ -1307,8 +1450,9 @@ async function rateShot(scope, ts, btn) {
     const j = await (await fetch("/api/shots/rate", {method:"POST",
       headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)})).json();
     if (j.error) alert(j.error);
+    else { grindSaved(ts); drafts.set(ts, {emptied: draft(ts).emptied}); }
   } catch (e) { alert(String(e)); }
-  finally { btn.disabled = false; btn.textContent = label; shotSig = null; refresh(); }
+  finally { btn.disabled = false; btn.textContent = label; redraw(); }
 }
 
 // A recipe verdict can be pushed; the push flow (preview + confirm) is unchanged.
@@ -1329,8 +1473,7 @@ async function assignShot(ts) {
   if (!id) { sheet("beanSheet", true); return; }
   await fetch("/api/shots/assign", {method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify({timestamp: ts, coffeeId: id})});
-  shotSig = null;
-  refresh();
+  redraw();
 }
 
 // The newest shot's card shows its curve unasked. It is redrawn with the card, so
@@ -1546,6 +1689,20 @@ def refusal(headers) -> str | None:
     return None
 
 
+_GRIND_SOURCES = (None, "typed", "carried")
+
+
+def _grind_updates(body: dict) -> dict:
+    """The grind fields a request changes. Not sent: left alone. Empty: both go."""
+    if body.get("grindSetting") is None:
+        return {}
+    grind = str(body["grindSetting"]).strip() or None
+    updates = {"grindSetting": grind}
+    if grind is None or body.get("grindSource"):
+        updates["grindSource"] = body.get("grindSource") if grind else None
+    return updates
+
+
 class _Handler(BaseHTTPRequestHandler):
     data_dir: pathlib.Path
     machine_host: str
@@ -1624,6 +1781,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._handle_power()
             elif self.path == "/api/shots/rate":
                 self._handle_shot_rate()
+            elif self.path == "/api/shots/verdict":
+                self._handle_shot_verdict()
             elif self.path == "/api/shots/trace":
                 self._handle_shot_trace()
             elif self.path == "/api/calibration":
@@ -1701,6 +1860,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             snap = {"online": False, "capturing": False, "host": self.machine_host, "lastError": None}
         snap["recentShots"] = shots.recent_summaries(self.data_dir)
+        snap["days"] = [str(clock.today()), str(clock.today() - timedelta(days=1))]
         # PowerGuard.snapshot() is redacted by construction — no local key here.
         snap["power"] = self.power.snapshot() if self.power else {"configured": False}
         # NOTE: deliberately no self.power.touch() — the page polls this every
@@ -1743,8 +1903,10 @@ class _Handler(BaseHTTPRequestHandler):
             updates["rating"] = int(body["rating"])
         if body.get("notes") is not None:
             updates["notes"] = str(body["notes"]).strip() or None
-        if body.get("grindSetting") is not None:
-            updates["grindSetting"] = str(body["grindSetting"]).strip() or None
+        if body.get("grindSource") not in _GRIND_SOURCES:
+            self._send_json({"error": "Unknown grind source."}, status=400)
+            return
+        updates.update(_grind_updates(body))
         if body.get("yieldGrams") is not None:
             raw_yield = str(body["yieldGrams"]).strip()
             try:
@@ -1917,6 +2079,44 @@ class _Handler(BaseHTTPRequestHandler):
             body.get("profileSource", ""),
         )
         self._send_json({"activeCoffee": state})
+
+    def _handle_shot_verdict(self):
+        """Save "better / same / worse than the last one". Null clears it."""
+        self._touch_power()
+        try:
+            body = self._read_json()
+        except ValueError:
+            body = None
+        if not (isinstance(body, dict)
+                and isinstance(body.get("timestamp"), str) and body["timestamp"]
+                and "verdict" in body and body["verdict"] in (None, "better", "same", "worse")
+                and isinstance(body.get("comparedTo"), (str, type(None)))
+                and isinstance(body.get("grindSetting"), (str, int, float, type(None)))
+                and body.get("grindSource") in _GRIND_SOURCES):
+            self._send_json({"error": "That isn't an answer I understand."}, status=400)
+            return
+        ts, verdict = body["timestamp"], body["verdict"]
+        # One lock from reading to writing, so no new shot can land in between.
+        with jsonfile.lock(self.data_dir / "shots"):
+            records = shots.list_shots(self.data_dir)
+            shot = next((s for s in records if s.get("timestamp") == ts), None)
+            previous = shot and shots.previous_shot(records, shot)
+            error = None
+            if shot is None:
+                error = 404, "No shot with that timestamp."
+            elif verdict and previous is None:
+                error = 400, "There's no earlier shot to compare this one with."
+            elif verdict and previous["timestamp"] != body.get("comparedTo"):
+                error = 409, "A newer shot came in. Check which one you're comparing."
+            else:
+                shots.annotate_shot(
+                    self.data_dir, ts, verdict=verdict,
+                    comparedTo=previous["timestamp"] if verdict else None,
+                    **_grind_updates(body))
+        if error:
+            self._send_json({"error": error[1]}, status=error[0])
+            return
+        self._send_json({"ok": True, "recentShots": shots.recent_summaries(self.data_dir)})
 
     def _handle_shot_assign(self):
         self._touch_power()

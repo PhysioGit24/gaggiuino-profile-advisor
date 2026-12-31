@@ -11,6 +11,7 @@ from datetime import datetime
 from advisor import (calibrate, coffee_input, diagnose, engine, machine, power, prefs,
                     shots, store, sync, wsproto)
 from advisor import capture as capture_mod
+from advisor import jsonfile
 from advisor.coffee_input import VALID_PROCESSES, VALID_ROAST_LEVELS, match_process
 from advisor.validation import validate_coffee, validate_recommendation
 from advisor.coerce import num
@@ -762,7 +763,8 @@ def cmd_diagnose(args: argparse.Namespace) -> None:
     if args.notes is not None:
         updates["notes"] = args.notes
     if args.grind is not None:
-        updates["grindSetting"] = args.grind
+        updates["grindSetting"] = args.grind.strip() or None
+        updates["grindSource"] = "typed" if updates["grindSetting"] else None
     if getattr(args, "yield_grams", None) is not None:
         updates["yieldGrams"] = args.yield_grams
     if getattr(args, "profile", None):
@@ -997,6 +999,28 @@ def _families(host: str, data_dir: pathlib.Path) -> dict:
     for members in fams.values():
         members.sort(key=lambda m: (m["version"], m["id"]))
     return dict(sorted(fams.items()))
+
+
+def cmd_export_verdicts(args: argparse.Namespace) -> None:
+    """Write the better/same/worse answers, and what changed between the two
+    shots, to one JSON file. Reads local files only."""
+    data_dir = pathlib.Path(args.data_dir)
+    out = pathlib.Path(args.out) if args.out else data_dir / "state" / "verdicts.json"
+    pairs, counts = shots.comparisons(
+        shots.list_shots(data_dir),
+        lambda cid: (store.load_by_shot_id(data_dir, cid) or {}).get("roastLevel"))
+    # jsonfile.write would create the folder, hiding a mistyped path.
+    if args.out and not out.parent.is_dir():
+        sys.exit(f"Can't write {out}: the folder {out.parent} doesn't exist.")
+    try:
+        jsonfile.write(out, {"pairs": pairs, "counts": counts})
+    except OSError as exc:
+        sys.exit(f"Can't write {out}: {exc.strerror}.")
+    print(f"Wrote {len(pairs)} comparison(s) to {out}")
+    print(f"  could be answered: {counts['couldBeAnswered']}")
+    print(f"  answered: {counts['answered']}")
+    print(f"  usable: {counts['usable']}")
+    print(f"  beans covered: {counts['beansCovered']}")
 
 
 def cmd_profiles(args: argparse.Namespace) -> None:
@@ -1265,6 +1289,12 @@ def main() -> None:
     p_shots.add_argument("--coffee", help="Filter to one coffee id")
     p_shots.add_argument("--data-dir", default=str(_DEFAULT_DATA_DIR), help="Path to data/ directory")
 
+    # export-verdicts subcommand
+    p_exp = sub.add_parser("export-verdicts",
+                           help="Export your better/same/worse answers as JSON")
+    p_exp.add_argument("--out", help="Where to write (default: data/state/verdicts.json)")
+    p_exp.add_argument("--data-dir", default=str(_DEFAULT_DATA_DIR), help="Path to data/ directory")
+
     # import-shots subcommand — fill gaps from the machine's memory card
     p_imp = sub.add_parser("import-shots", help="Import shots from the machine's memory card")
     p_imp.add_argument("--host", default=None, help="Machine hostname or IP")
@@ -1415,6 +1445,8 @@ def main() -> None:
         cmd_capture(args)
     elif args.command == "shots":
         cmd_shots(args)
+    elif args.command == "export-verdicts":
+        cmd_export_verdicts(args)
     elif args.command == "import-shots":
         cmd_import_shots(args)
     elif args.command == "photo":

@@ -47,6 +47,15 @@ Input: a captured shot plus the profile it ran on. Output: **one** primary chang
 its evidence, and an optional secondary. It runs on every shot as it is saved
 (live capture and card import), and again when you add a rating, note or grind.
 
+- A shot rated 4 or 5 whose notes don't say sour, bitter, astringent, thin or flat
+  gets no change, on any profile. Flagged, weightless, stale and channeling checks
+  come first.
+- The page asks whether each shot was better, same or worse than the previous one
+  (same coffee, not flagged, at most 14 days older), via `POST /api/shots/verdict`.
+  The server picks that shot itself and answers 409 if the page meant another.
+  `recommend export-verdicts` writes the answered pairs and what changed between
+  them; nothing here learns from them.
+
 - Flow into the cup is reconstructed as `dW/dt` from the weight, and compared
   against the ml/s the profile commands.
 - **Stepped profiles are judged from the final ramp instead** (after the last bloom,
@@ -57,7 +66,8 @@ its evidence, and an optional secondary. It runs on every shot as it is saved
   water, targets or the ramp missing, or the ramp under 3 s. Otherwise leave it.
   The finer limits come from a handful of unrated shots.
 - Fast/slow is judged on that flow, not on elapsed time: a profile's phase durations
-  are ceilings, not expectations.
+  are ceilings, not expectations. Where no flow is commanded, "fast" is the whole
+  shot under 20 s and "slow" the time since the first drop over 45 s.
 - Channeling (a flow spike with a simultaneous pressure sag) **never** yields a grind
   recommendation; it is a distribution problem and grinding finer makes it worse.
 - Taste words mined from the shot's notes decide direction where the curve can't:
@@ -79,14 +89,21 @@ its evidence, and an optional secondary. It runs on every shot as it is saved
   or grind setting) it stops advising finer (Cameron et al. 2020:
   past the yield peak, finer extracts *less*).
 - Shots carry optional `rating` (1–5), `notes`, `grindSetting` and the stored
-  `diagnosis`. A shot rated ≤ 2 is skipped by the Stage-0 history fast path.
+  `diagnosis`, `verdict` (better/same/worse), `comparedTo` (that shot's timestamp)
+  and `grindSource` (`typed`, or `carried` when the pre-filled number was left).
 
 ### 3.1 Recommendation engine (`engine.py`)
 Deterministic pipeline, no ML:
 
-1. **Stage 0 — history fast-path.** If a plausible shot (12–90 s, and carrying no
-   capture-layer `anomalies`) has been logged for this bean, the profile it ran on
-   is the recommendation, with high confidence.
+1. **Stage 0 — history fast-path.** If there is a best known shot for this bean
+   (`shots.best_known`), the profile it ran on is the recommendation, with high
+   confidence, and the rationale says why it counts. Eligible shots name a profile,
+   are plausible (12–90 s), carry no capture-layer `anomalies` and aren't rated 1–2.
+   Oldest first: with no best yet, a "worse" answer makes the compared shot best; a
+   rating of 4–5 makes a shot best unless the best is rated higher; "better" does
+   if there is no best or it was compared with the best; nothing else counts.
+   Without a best shot the rules choose, the rationale says so, and warns if the last
+   shot on the picked profile was rated 1–2 or "worse".
    Looked up by the recommendation id and by the bean's date-independent library slug.
    Full parameters are still computed and returned.
 2. **Stage 1 — roast level → base temp/ratio.** Light 94 °C / 1:2.75 through dark
@@ -175,7 +192,11 @@ after stop-on-weight finishes the pour and stays on when you walk away. The end 
 derived from flow activity instead — see DESIGN §5 for the state machine — and the
 flat tail between the pump stopping and the switch being flipped is trimmed off
 before the shot is saved. Each shot records how it ended (`endedOn`) and how much
-tail was cut (`trimmedSamples`). Tunable per run with `recommend capture
+tail was cut (`trimmedSamples`). `settings` (`profileKey`, `targetYieldGrams`,
+`doseGrams`) is read from the local profile copy as the shot starts, because a later
+push overwrites it; unknown values are null, and an edit made on the machine and not
+synced isn't seen (after a sync the newer of the `pushed` and `stock` copies is
+read). Correcting the shot's profile sets the three to null. Tunable per run with `recommend capture
 --idle-timeout / --max-shot / --activity-arm`.
 
 A shot's `anomalies` list means "this record is not to be trusted", and only a
@@ -252,7 +273,7 @@ call, so the same log always yields the same numbers.
 
 | Coefficient | From | Min n | Clamp |
 |---|---|---|---|
-| `FALLBACK_FAST_SECONDS` / `FALLBACK_SLOW_SECONDS` | extraction times of shots you rated 4+ | 8 | ±40 % |
+| `FALLBACK_FAST_SECONDS` / `FALLBACK_SLOW_SECONDS` | total durations / extraction times of shots you rated 4+ | 8 | ±40 % |
 | `FLOW_FAST` / `FLOW_UNDERSHOOT` | measured flow ÷ the flow the profile commanded | 8 | ±40 % |
 | per-roast base temperature | ratings above vs below the median temperature | 6 per level | ±1.5 °C |
 | per-roast base ratio | the same split on yield | 6 per level | ±0.30 |
@@ -294,7 +315,8 @@ numbers and stay there", not "forget" (they would be recomputed at once).
 | `data/coffees/<slug>.json` | `coffee.schema.json` (superset; roast date optional for stored beans) | Bean identity; one per coffee. |
 | `data/profiles/{stock,community}/<name>.json` | `profile.schema.json` | Normalized, for the recommender. |
 | `data/profiles/_raw/<source>/<name>.json` | firmware format | Original JSON, for faithful push. |
-| `data/shots/<coffeeId>.json` | — | `{coffeeId, shots:[{timestamp, profileName, profileSource, durationSeconds, finalWeightGrams, peakPressureBar, trace}]}`. |
+| `data/shots/<coffeeId>.json` | — | `{coffeeId, shots:[{timestamp, profileName, profileSource, durationSeconds, finalWeightGrams, peakPressureBar, trace, settings}]}`, plus optional `rating`, `notes`, `yieldGrams`, `grindSetting`, `grindSource`, `verdict`, `comparedTo`, `diagnosis`. |
+| `data/state/verdicts.json` | — | Written by `export-verdicts`: `{pairs, counts}`. |
 | `data/state/active_coffee.json` | — | Which coffee the next shot is tagged to. |
 
 Synced and personal data is git-ignored, `data/coffees/` included. The

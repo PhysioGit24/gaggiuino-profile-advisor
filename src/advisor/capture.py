@@ -26,6 +26,7 @@ as a shot. Re-run `recommend probe` after a firmware update to re-check all of
 this.
 """
 
+import hashlib
 import json
 import logging
 import threading
@@ -35,7 +36,7 @@ from typing import Any
 
 import httpx
 
-from advisor import clock, diagnose, pour, shots, wsproto
+from advisor import clock, diagnose, machine, pour, shots, wsproto
 
 log = logging.getLogger(__name__)
 
@@ -975,7 +976,38 @@ class Watcher:
             "profileName": machine_name or active.get("profileName") or "",
             "profileSource": "machine" if machine_name else (active.get("profileSource") or ""),
             "machineProfileId": s.get("profileId"),
+            "settings": self._settings(
+                "" if machine_name else active.get("profileSource") or "",
+                machine_name or active.get("profileName") or "",
+                on_machine=bool(machine_name)),
         }
+
+    def _settings(self, source: str, name: str, on_machine: bool) -> dict[str, Any]:
+        """What the profile is set to as the shot starts, from the local copy.
+
+        Read now because a later push overwrites it under the same name.
+        Unknown stays None, and no failure here may cost the shot.
+        """
+        out: dict[str, Any] = {"profileKey": None, "targetYieldGrams": None, "doseGrams": None}
+        try:
+            if machine.load_profile_file(self.data_dir, source, name) is None:
+                source = machine.profile_source_of(self.data_dir, name) or ""
+            copies = [s for s in ("pushed", "stock")
+                      if machine.load_profile_file(self.data_dir, s, name)]
+            # A touchscreen edit shows up as a newer `stock` copy after a sync.
+            if on_machine and len(copies) == 2:
+                source = max(copies, key=lambda s: (
+                    self.data_dir / "profiles" / s / machine.safe_filename(name)).stat().st_mtime)
+            profile = machine.load_profile_file(self.data_dir, source, name)
+            if profile:
+                key = machine.structural_key(profile).encode("utf-8")
+                out["profileKey"] = hashlib.sha256(key).hexdigest()[:12]
+                out["targetYieldGrams"] = profile.get("targetWeightGrams") or None
+                raw = machine.load_raw_profile(self.data_dir, source, name) or {}
+                out["doseGrams"] = (raw.get("recipe") or {}).get("coffeeIn") or None
+        except Exception:
+            log.exception("Couldn't read the settings of '%s'.", name)
+        return out
 
     def _finish(
         self,
@@ -1037,6 +1069,7 @@ class Watcher:
             # only fire while the brew flag reads true.
             "endedOn": reason,
             "trimmedSamples": trimmed,
+            "settings": meta.get("settings"),
             **summ,
         }
         if anomalies:

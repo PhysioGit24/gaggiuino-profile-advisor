@@ -168,6 +168,9 @@ def _diagnose_thresholds(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
     times = [r["facts"]["extractionSeconds"] for r in good
              if r["facts"].get("extractionSeconds")]
+    # The fast limit is judged on the whole shot, the slow one on extraction.
+    totals = [r["facts"]["durationSeconds"] for r in good
+              if r["facts"].get("durationSeconds")]
     ratios = [r["facts"]["avgFlowGs"] / r["facts"]["commandedFlowMlS"]
               for r in good
               if r["facts"].get("avgFlowGs") and r["facts"].get("commandedFlowMlS")
@@ -176,19 +179,24 @@ def _diagnose_thresholds(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
     out: dict[str, Any] = {}
 
-    if times:
-        fast, fast_limit = _clamped(_percentile(times, 0.10) * 0.85,
+    if totals:
+        fast, fast_limit = _clamped(_percentile(totals, 0.10) * 0.85,
                                     DIAGNOSE_DEFAULTS["FALLBACK_FAST_SECONDS"], DIAGNOSE_CLAMP)
+    else:
+        fast = fast_limit = None
+    if times:
         slow, slow_limit = _clamped(_percentile(times, 0.90) * 1.15,
                                     DIAGNOSE_DEFAULTS["FALLBACK_SLOW_SECONDS"], DIAGNOSE_CLAMP)
     else:
-        fast = slow = None
-        fast_limit = slow_limit = None
+        slow = slow_limit = None
     seen = f"shots you rated {GOOD_RATING}+ extracted in " + (
         f"{min(times):.0f}-{max(times):.0f}s" if times else "no measurable time yet")
+    ran = f"shots you rated {GOOD_RATING}+ ran " + (
+        f"{min(totals):.0f}-{max(totals):.0f}s from start to stop" if totals
+        else "no measurable time yet")
     out["FALLBACK_FAST_SECONDS"] = _entry(
-        DIAGNOSE_DEFAULTS["FALLBACK_FAST_SECONDS"], fast, len(times),
-        MIN_SHOTS_DIAGNOSE, seen, fast_limit)
+        DIAGNOSE_DEFAULTS["FALLBACK_FAST_SECONDS"], fast, len(totals),
+        MIN_SHOTS_DIAGNOSE, ran, fast_limit)
     out["FALLBACK_SLOW_SECONDS"] = _entry(
         DIAGNOSE_DEFAULTS["FALLBACK_SLOW_SECONDS"], slow, len(times),
         MIN_SHOTS_DIAGNOSE, seen, slow_limit)

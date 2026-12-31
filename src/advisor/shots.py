@@ -1,23 +1,30 @@
 """Shot records + active-coffee state — plain JSON on disk.
 
 Captured shots live in data/shots/<coffeeId>.json in the exact shape the engine's
-Stage-0 history fast path already reads (`engine._load_latest_shot`): a top-level
+Stage-0 history fast path already reads (`engine._bean_shots`): a top-level
 {coffeeId, shots:[...]} where each shot carries timestamp/profileName/profileSource.
 We add the actual brew trace and a few summary numbers on top. Shots recorded with
 no active coffee land under the "_unassigned" id and can be reassigned later.
+
+What the user says about a shot lives on it: a rating, or a better/same/worse
+`verdict` against the shot at `comparedTo`. That evidence, not recency, picks the
+bean's best shot (`best_known`); `comparisons` pairs the answered shots for export.
 """
 
 import json
 import logging
 import pathlib
+from datetime import datetime, timedelta
 from typing import Any
 
-from advisor import jsonfile
+from advisor import clock, jsonfile
 from advisor.coffee_input import is_plain_id
 
 log = logging.getLogger(__name__)
 
 UNASSIGNED = "_unassigned"
+# Further back than this, nobody remembers how the shot tasted.
+PREVIOUS_MAX_AGE = timedelta(days=14)
 
 
 def _shots_dir(data_dir: pathlib.Path) -> pathlib.Path:
@@ -108,8 +115,120 @@ def recent_summaries(data_dir: pathlib.Path, limit: int = 10) -> list[dict[str, 
     key = (limit, str(data_dir), [(f, s.st_mtime_ns, s.st_size, s.st_ino) for f, s in stats])
     cached = _recent
     if cached is None or cached[0] != key:
-        cached = _recent = (key, [shot_summary(s) for s in list_shots(data_dir)[:limit]])
+        records = list_shots(data_dir)
+        cached = _recent = (key, [
+            {**shot_summary(s), "previous": _previous_summary(previous_shot(records, s))}
+            for s in records[:limit]])
     return cached[1]
+
+
+def _when(timestamp: Any) -> datetime | None:
+    """A shot's timestamp as a moment, or None. Old ones carry no zone: local."""
+    try:
+        when = datetime.fromisoformat(timestamp)
+    except (TypeError, ValueError):
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=clock.LOCAL)
+
+
+def previous_shot(records: list[dict[str, Any]], shot: dict[str, Any]) -> dict[str, Any] | None:
+    """The shot `shot` is compared with: the newest earlier clean one of its bean."""
+    cid, when = shot.get("coffeeId"), _when(shot.get("timestamp"))
+    if not cid or cid == UNASSIGNED or when is None:
+        return None
+    earlier = [
+        (then, s) for s in records
+        if s.get("coffeeId") == cid and not blocking_anomalies(s)
+        and (then := _when(s.get("timestamp")))
+        and timedelta(0) < when - then <= PREVIOUS_MAX_AGE]
+    return max(earlier, key=lambda pair: pair[0])[1] if earlier else None
+
+
+def _previous_summary(shot: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What the page needs to name the compared shot and pre-fill the grind."""
+    if shot is None:
+        return None
+    return {
+        "timestamp": shot.get("timestamp"),
+        "durationSeconds": shot.get("durationSeconds"),
+        "yieldGrams": shot.get("yieldGrams") or shot.get("finalWeightGrams") or None,
+        "grindSetting": shot.get("grindSetting"),
+        "grindChangeAdvised": (shot.get("diagnosis") or {}).get("change")
+        in ("grind_finer", "grind_coarser"),
+    }
+
+
+def _settings_of(shot: dict[str, Any]) -> dict[str, Any]:
+    """What a shot was pulled with. None where it was never recorded."""
+    saved = shot.get("settings") or {}
+    return {"grindSetting": shot.get("grindSetting"),
+            "temperatureC": shot.get("targetTemperatureC"),
+            "doseGrams": saved.get("doseGrams"),
+            "targetYieldGrams": saved.get("targetYieldGrams"),
+            "profileKey": saved.get("profileKey")}
+
+
+_COMPARED = (("grind", "grindSetting"), ("temperature", "temperatureC"), ("dose", "doseGrams"),
+             ("targetYield", "targetYieldGrams"), ("profile", "profileKey"))
+
+
+def changed(shot: dict[str, Any], previous: dict[str, Any]) -> dict[str, list]:
+    """What differs between two shots. A value missing on either side is
+    unknown, not unchanged."""
+    def comparable(what, value):
+        if what != "profile":        # a hex key can look like a number
+            try:
+                return float(value)  # 12, "12" and "12.0" are one grind
+            except (TypeError, ValueError):
+                pass
+        return None if value is None else str(value).strip() or None
+
+    out: dict[str, list] = {"changed": [], "unknown": []}
+    old, new = _settings_of(previous), _settings_of(shot)
+    for what, key in _COMPARED:
+        a, b = comparable(what, old[key]), comparable(what, new[key])
+        if a is None or b is None:
+            out["unknown"].append(what)
+        elif a != b:
+            out["changed"].append({"what": what, "from": old[key], "to": new[key]})
+    return out
+
+
+def comparisons(records: list[dict[str, Any]], roast_of) -> tuple[list, dict[str, int]]:
+    """The answered shots paired with what they were compared to, and counts.
+
+    Only shots with recorded `settings` count. `roast_of(coffee_id)` gives the
+    bean's roast level. No curves.
+    """
+    def side(shot):
+        return {"timestamp": shot.get("timestamp"), "profileName": shot.get("profileName"),
+                **_settings_of(shot), "grindSource": shot.get("grindSource"),
+                "durationSeconds": shot.get("durationSeconds"),
+                "yieldGrams": shot.get("yieldGrams") or shot.get("finalWeightGrams") or None,
+                "peakPressureBar": shot.get("peakPressureBar"),
+                "rating": shot.get("rating"), "anomalies": shot.get("anomalies") or []}
+
+    by_time = {(s.get("coffeeId"), s.get("timestamp")): s for s in records}
+    pairs, could, answered = [], 0, 0
+    for shot in sorted(records, key=lambda s: s.get("timestamp") or ""):
+        if not shot.get("settings"):
+            continue
+        if not shot.get("verdict"):
+            could += previous_shot(records, shot) is not None
+            continue
+        could, answered = could + 1, answered + 1
+        cid = shot.get("coffeeId")
+        previous = by_time.get((cid, shot.get("comparedTo")))
+        if previous is None:        # deleted or moved since: nothing to compare
+            continue
+        diff = changed(shot, previous)
+        usable = bool(diff["changed"]) and "grind" not in diff["unknown"]
+        pairs.append({"beanId": cid, "roastLevel": roast_of(cid), "verdict": shot["verdict"],
+                      "usable": usable, "shot": side(shot), "comparedTo": side(previous),
+                      **diff})
+    usable = [p for p in pairs if p["usable"]]
+    return pairs, {"couldBeAnswered": could, "answered": answered, "usable": len(usable),
+                   "beansCovered": len({p["beanId"] for p in usable})}
 
 
 def assign_shot(data_dir: pathlib.Path, timestamp: str, to_coffee_id: str) -> bool:
@@ -151,6 +270,10 @@ def annotate_shot(data_dir: pathlib.Path, timestamp: str, **fields: Any) -> dict
             for shot in doc.get("shots", []):
                 if shot.get("timestamp") != timestamp:
                     continue
+                # Settings were the old profile's: unknown now, never a guess.
+                name = fields.get("profileName")
+                if name and name != shot.get("profileName") and shot.get("settings"):
+                    shot["settings"] = dict.fromkeys(shot["settings"])
                 for key, value in fields.items():
                     if value is None:
                         shot.pop(key, None)   # explicit None clears
@@ -182,6 +305,39 @@ def blocking_anomalies(shot: dict[str, Any]) -> list[str]:
     return [a for a in (shot.get("anomalies") or []) if a not in _INFORMATIONAL_ANOMALIES]
 
 
+def best_known(records: list[dict[str, Any]], plausible) -> dict[str, Any] | None:
+    """The shot of one bean there is evidence for, or None.
+
+    Being the latest is not evidence: only a rating or a verdict makes a shot
+    best. `plausible(shot)` is the engine's duration check. Returns a copy with
+    `whyBest`: "rated", "better" or "worse" (the shot after it was worse).
+    """
+    def stars(shot):
+        rating = shot.get("rating")
+        return rating if isinstance(rating, (int, float)) else None
+
+    def eligible(shot):
+        return bool(shot.get("profileName") and not blocking_anomalies(shot)
+                    and plausible(shot) and (stars(shot) is None or stars(shot) > 2))
+
+    by_time = {s["timestamp"]: s for s in records if s.get("timestamp")}
+    best, why = None, ""
+    for shot in sorted(records, key=lambda s: s.get("timestamp") or ""):
+        verdict = shot.get("verdict")
+        if verdict == "worse" and best is None:
+            other = by_time.get(shot.get("comparedTo"))
+            if other and eligible(other):
+                best, why = other, "worse"
+        if not eligible(shot):
+            continue
+        if (stars(shot) or 0) >= 4 and (best is None or stars(shot) >= (stars(best) or 0)):
+            best, why = shot, "rated"
+        elif verdict == "better" and (
+                best is None or shot.get("comparedTo") == best.get("timestamp")):
+            best, why = shot, "better"
+    return {**best, "whyBest": why} if best else None
+
+
 def shot_summary(shot: dict[str, Any]) -> dict[str, Any]:
     """Compact view of a shot for lists/UI (no full trace arrays)."""
     return {
@@ -198,6 +354,11 @@ def shot_summary(shot: dict[str, Any]) -> dict[str, Any]:
         "rating": shot.get("rating"),
         "notes": shot.get("notes"),
         "grindSetting": shot.get("grindSetting"),
+        # "typed", or "carried" when the pre-filled number was left alone.
+        "grindSource": shot.get("grindSource"),
+        # "better" / "same" / "worse" than the shot at `comparedTo`.
+        "verdict": shot.get("verdict"),
+        "comparedTo": shot.get("comparedTo"),
         # What you weighed in the cup, when you weighed it — the machine's own
         # yield is predictive at best and absent at worst.
         "yieldGrams": shot.get("yieldGrams"),
