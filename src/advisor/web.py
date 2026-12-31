@@ -79,7 +79,10 @@ _PAGE = """<!doctype html>
   .topbtn { padding:8px 15px; border-radius:99px; background:var(--panel); color:var(--accent); font-weight:600; }
   nav { position:fixed; z-index:50; left:max(16px, calc(50% - 199px)); right:max(16px, calc(50% - 199px));
     bottom:calc(env(safe-area-inset-bottom) + 12px); height:58px; border-radius:29px; background:#2e2119;
-    display:flex; align-items:center; justify-content:space-around; box-shadow:0 -14px 30px 14px var(--bg); }
+    display:flex; align-items:center; justify-content:space-around; }
+  /* the page fades out under the bar and is solid down to the screen's edge */
+  body::after { content:""; position:fixed; z-index:49; left:0; right:0; bottom:0; pointer-events:none;
+    height:calc(env(safe-area-inset-bottom) + 100px); background:linear-gradient(transparent, var(--bg) 35%); }
   nav button { min-width:64px; color:var(--muted); font-weight:600; font-size:14px; }
   nav button[aria-current="page"] { color:var(--accent); }
 
@@ -112,7 +115,7 @@ _PAGE = """<!doctype html>
   /* while a shot runs */
   body:not(.live) #liveBar, body:not(.live) #liveCards { display:none; }
   body.live #todayHead, body.live #heroNote, body.live #lastShot, body.live #beanCard,
-  body.live[data-view="shot"] nav { display:none; }
+  body.live[data-view="shot"] nav, body.live[data-view="shot"]::after { display:none; }
   body.live #v-shot { display:flex; flex-direction:column; }
   body.live #statusRow { order:1; }
   #liveBar .pill:first-child { color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -576,7 +579,12 @@ function ring(points, size, opts) {
   const frac = o.frac == null ? 1 : Math.min(1, Math.max(0, o.frac));
   const p = (points || []).map(v => Math.min(10, Math.max(0, +v || 0)));
   const n = small ? 70 : 160, m = p.length;
-  const raw = Array.from({length: n + 1}, (_, i) => m ? p[Math.min(m - 1, Math.floor(i / n * m))] : 0);
+  // Read between the points, so a jump from one to the next is a slope, not a corner.
+  const raw = Array.from({length: n + 1}, (_, i) => {
+    if (!m) return 0;
+    const x = Math.min(m - 1, Math.max(0, i / n * m - .5)), k = Math.floor(x);
+    return p[k] + (p[Math.min(m - 1, k + 1)] - p[k]) * (x - k);
+  });
   const out = [], inn = [];
   for (let i = 0; i <= n; i++) {
     const near = raw.slice(Math.max(0, i - 4), i + 5);
@@ -1518,8 +1526,8 @@ function renderShotList(arr) {
   for (const s of arr) {
     const ts = esc(s.timestamp || ""), name = dayName(s.timestamp);
     const y = (s.yieldGrams || s.finalWeightGrams) || null;
-    const nums = `${y ? y.toFixed(0) + " g" : "— g"} in ${
-                   s.durationSeconds != null ? s.durationSeconds.toFixed(0) + " s" : "— s"}`;
+    const secs = s.durationSeconds != null ? s.durationSeconds.toFixed(0) + " s" : "— s";
+    const nums = y ? `${y.toFixed(0)} g in ${secs}` : `${secs}, no weight`;
     const sub = [fmtClock(s.timestamp), s.profileName,
                  !s.coffeeId || s.coffeeId === "_unassigned" ? "not filed" : "",
                  (s.anomalies || []).length ? "⚠" : ""].filter(Boolean).join(" · ");
