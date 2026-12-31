@@ -52,8 +52,8 @@ the network, and only when the user explicitly scans a photo.
 | `recommend capture` | Long-running, foreground | The same watcher standalone, for debugging/manual sessions. |
 
 There is no daemon or scheduler: shots are only captured while the web server runs.
-That is a deliberate simplification — it was built with no SD card, so nothing is lost
-that wasn't already unrecoverable, and the user's launcher keeps the server up.
+That is a deliberate simplification, and the user's launcher keeps the server up. With
+a memory card in the machine, shots missed while it was down are imported later (§7).
 
 ---
 
@@ -324,6 +324,8 @@ is deliberate: the live `/api/system/status` schema is undocumented (§10).
 
 - `ThreadingHTTPServer` → one thread per request; handlers are short and mostly
   file-I/O bound.
+- With it, one daemon card-import thread. It reads the card only while
+  `Watcher.idle()` holds, and saves through the same shot-log lock.
 - One **daemon** watcher thread. It never raises out of its loop: every poll is
   wrapped, and a failure marks the machine offline and backs off.
 - Watcher ↔ HTTP handlers share only a small snapshot (`online`, `capturing`,
@@ -355,6 +357,7 @@ data/
   shots/<coffeeId>.json             {coffeeId, shots:[…]}  (+ _unassigned.json)
   state/active_coffee.json          which coffee the next shot belongs to
   state/verdicts.json               written by export-verdicts
+  state/card_import.json            {lastId, claimed}: where the card check got to
 ```
 
 A shot also carries `settings` (`profileKey`, a hash of the profile's phases,
@@ -365,6 +368,13 @@ files wins). Changing the shot's profile nulls them. The answer to "better, same
 number was typed or carried over. All are optional: a shot without them is simply
 unanswered. The check and the write share one `jsonfile.lock`, so a shot landing in
 between can't change what an answer refers to.
+
+The automatic card import (`card.AutoImport`) keeps `lastId`, which never passes a
+shot it hasn't read unless that shot was deleted or in an unknown format, and
+`claimed`, the times of the last 20 records already matched to a card shot, so a
+missed shot pulled right after one of them isn't mistaken for it. A missing or
+damaged file means start from the first shot; shots already recorded are matched,
+not saved twice.
 
 **Two identities exist and this matters:**
 
@@ -421,7 +431,9 @@ sampling. Cost: shots are only recorded while the server runs, and fidelity is b
 by the poll rate (~4 Hz). Confirmed on firmware `15a737d`: `/api/shots`,
 `/api/shot/{id}` and `/api/history` all 404, so there is no history to read even
 if we wanted it — nothing can be backfilled after the fact. That firmware also
-sends no flow field, so traces carry pressure/temperature/weight only.
+sends no flow field, so traces carry pressure/temperature/weight only. *Later:* with
+a card added and firmware `12fe499`, history is readable (2026-12-31). Live capture
+stays the main record and `card.py` only fills its gaps.
 
 **9.4a The machine address is configuration, not a constant.** `gaggiuino.local`
 is mDNS and doesn't resolve on hosts without an mDNS resolver, which is how the
@@ -839,6 +851,7 @@ take a ratio someone typed.
 | Corrupt JSON on disk | Readers catch and skip rather than crash. A damaged shot file is renamed `*.damaged-N` before a new one is started, never overwritten. |
 | Machine lost mid-shot | After 10 s without a reading the shot ends at its last one, flagged `truncated`. |
 | Shot can't be saved | Kept in memory, retried every 30 s, shown as a warning. |
+| Memory card unreadable | Warning on the page; live capture carries on. Tried three times, then again after the next reconnect or recorded shot. |
 
 ---
 

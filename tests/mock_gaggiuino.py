@@ -74,7 +74,9 @@ class MockState:
         self.selected_id = None
         self.script = [dict(_IDLE)]  # status frames served by /api/system/status
         self.script_i = 0
-        self.card = {}               # shot id -> the /api/shots/<id> answer
+        self.card = {}               # shot id -> the /api/shots/<id> answer; None: no history
+        self.card_reads_left = None  # after this many shot reads the card drops out
+        self.requests = []           # (method, path, Connection header)
         # seed a couple of on-machine profiles
         self.add_profile({"name": "Blooming espresso", "waterTemperature": 93})
         self.add_profile({"name": "IUIUIU Classic", "waterTemperature": 92})
@@ -130,8 +132,12 @@ class _Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", 0))
         return json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
 
+    def _log_request(self):
+        self.st.requests.append((self.command, self.path, self.headers.get("Connection")))
+
     def do_GET(self):
         with self.st.lock:
+            self._log_request()
             if self.path == "/api/health":
                 self._json({"status": "ok"})
             elif self.path == "/api/system/status":
@@ -147,10 +153,15 @@ class _Handler(BaseHTTPRequestHandler):
                 pid = int(self.path.rsplit("/", 1)[-1])
                 p = next((x for x in self.st.profiles if x["id"] == pid), None)
                 self._json(p or {}, status=200 if p else 404)
+            elif self.path.startswith("/api/shots/") and self.st.card is None:
+                self._json({"error": "not found"}, status=404)
             elif self.path == "/api/shots/latest":
                 self._json([{"lastShotId": max(self.st.card, default=0)}])
             elif self.path.startswith("/api/shots/"):
                 shot = self.st.card.get(int(self.path.rsplit("/", 1)[-1]))
+                if self.st.card_reads_left is not None:
+                    shot = shot if self.st.card_reads_left > 0 else None
+                    self.st.card_reads_left -= 1
                 self._json(shot or {"error": "not found"}, status=200 if shot else 404)
             elif self.path == "/_sim/state":
                 self._json({"selected_id": self.st.selected_id,
@@ -160,6 +171,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         with self.st.lock:
+            self._log_request()
             if self.path == "/api/profile":
                 p = self.st.add_profile(self._body())
                 self._json({"id": p["id"], "name": p["name"]})
