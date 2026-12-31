@@ -222,17 +222,19 @@ _PAGE = """<!doctype html>
   .verdict .then { color:var(--muted); font-size:13px; margin-top:8px; font-style:italic; }
   .conf { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.08em; }
 
-  /* shot rows */
-  .row1 { display:flex; align-items:center; gap:10px; width:100%; padding:11px 2px;
-    border-bottom:1px solid var(--line); border-radius:0; text-align:start; }
-  .row1 .t { color:var(--muted); font-size:12.5px; width:44px; flex:none; }
-  .row1 .n { font-size:13.5px; font-weight:600; width:104px; flex:none; }
-  .row1 .st { color:var(--accent); font-size:12px; letter-spacing:.06em; width:56px; flex:none; }
-  .row1 .vd { color:var(--muted); font-size:12.5px; flex:1; overflow:hidden;
-    text-overflow:ellipsis; white-space:nowrap; }
-  .row1 .ch { color:var(--muted); flex:none; transition:transform .15s; }
+  /* shot rows, a card per day */
+  .list { padding:2px 14px; }
+  .row1 { display:flex; align-items:center; gap:12px; width:100%; padding:8px 0; border-radius:0;
+    border-top:1px solid var(--line); text-align:start; }
+  .row1:first-child { border-top:0; }
+  .row1 > svg { flex:none; }
+  .row1 .txt { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .row1 .txt b { font-family:var(--head); }
+  .row1 .txt span { color:var(--muted); font-size:14px; }
+  .row1 .ch { color:var(--muted); font-size:22px; flex:none; transition:transform .15s; }
   .row1[aria-expanded="true"] .ch { transform:rotate(90deg); }
-  .detail { padding:12px 2px 18px; border-bottom:1px solid var(--line); }
+  .detail { padding:4px 0 8px; }
+  .detail .card, .detail .chart:not(:empty) { background:#2e2119; }
   .flags { color:var(--warn); font-size:12.5px; margin-bottom:8px; }
 
   .chart:not(:empty) { background:var(--panel); border-radius:18px; padding:8px 10px 10px; margin:10px 0; }
@@ -345,6 +347,7 @@ _PAGE = """<!doctype html>
 <div class="wrap" id="v-shots" style="display:none">
   <div class="head"><h1>Shots</h1></div>
   <div id="shotList"><div class="muted">No shots recorded yet.</div></div>
+  <button class="bigbtn" id="olderBtn" style="display:none">Show older</button>
 </div>
 
 <!-- ─────────── COFFEE (recommender) ─────────── -->
@@ -514,6 +517,7 @@ _PAGE = """<!doctype html>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let lastShots = [], older = [], noOlder = false, shotSig = null;
 let savedCoffees = [], lastRec = null, lastSavedId = null,
     lastCoffeeName = "", lastCoffeeRoaster = "", pending = null,
     machineHost = null, frameLoaded = false, expanded = null, latestShot = null;
@@ -527,6 +531,8 @@ function showView(v) {
     if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
   document.body.dataset.view = v;
+  // Today and Shots can show the same shot: redraw, so both have what was typed.
+  if (lastShots.length) { shotSig = null; renderShots(lastShots); }
   if (v === "machine") { loadPrefs(); loadCalibration(); loadMachineProfiles(); }
   window.scrollTo(0, 0);
   try { localStorage.setItem("gpa-view", v); } catch (e) {}
@@ -806,8 +812,9 @@ async function loadSaved() {
   $("activeSel").value = keep;
   $("savedSel").innerHTML = `<option value="">— none —</option>` + opts;
   $("managePanel").innerHTML = savedCoffees.length
-    ? savedCoffees.map(c => `<div class="row1"><span class="vd" dir="auto">${esc(coffeeLabel(c))}</span>
-        <button class="del" data-id="${esc(c.file || c.id)}" style="color:var(--bad)">✕</button></div>`).join("")
+    ? `<div class="card list">` + savedCoffees.map(c => `<div class="row1"><span class="txt" dir="auto">${esc(coffeeLabel(c))}</span>
+        <button class="del" data-id="${esc(c.file || c.id)}" aria-label="Delete ${esc(coffeeLabel(c))}"
+          style="color:var(--bad)">✕</button></div>`).join("") + `</div>`
     : `<div class="muted">Nothing saved yet.</div>`;
   // Address the record by its file, not its id — the two are allowed to differ.
   $("managePanel").querySelectorAll(".del").forEach(b => b.onclick = async () => {
@@ -1118,18 +1125,22 @@ const fmtTs = ts => String(ts || "").slice(0, 16).replace("T", " ");
 // card, which is harmless.
 let handled = new Set();
 try { handled = new Set(JSON.parse(localStorage.getItem("gpa-handled") || "[]")); } catch (e) {}
+// The button just tapped still has focus, which would hold the redraw back.
+function redrawNow() {
+  if (document.activeElement) document.activeElement.blur();
+  shotSig = null;
+  renderShots(lastShots);
+}
 function markHandled(ts) {
   if (!ts) return;
   handled.add(ts);
   try { localStorage.setItem("gpa-handled", JSON.stringify([...handled].slice(-60))); } catch (e) {}
-  shotSig = null;
-  renderShots(lastShots);
+  redrawNow();
 }
 function unmarkHandled(ts) {
   handled.delete(ts);
   try { localStorage.setItem("gpa-handled", JSON.stringify([...handled])); } catch (e) {}
-  shotSig = null;
-  renderShots(lastShots);
+  redrawNow();
 }
 const fmtClock = ts => String(ts || "").slice(11, 16);
 // What the cup weighed: what you typed, else what the machine measured, else
@@ -1223,23 +1234,55 @@ async function refresh() {
 
 // The 2s poll must not yank the rating controls out from under you: re-render
 // only when the data actually changed, and never while a field inside has focus.
-let shotSig = null;
 let activeCoffeeId = null;   // what the server says is being brewed
-let lastShots = [];
 function renderShots(shots) {
+  // Once older pages are loaded, a shot that drops out of the newest ten stays listed.
+  if (older.length || noOlder) {
+    const now = new Set(shots.map(s => s.timestamp));
+    older = lastShots.concat(older).filter(s => !now.has(s.timestamp))
+      .filter((s, i, a) => a.findIndex(o => o.timestamp === s.timestamp) === i);
+  }
   lastShots = shots;
-  const sig = JSON.stringify([[...handled].length, days, shots.map(s =>
+  const all = shots.concat(older);
+  // The server sends ten; fewer means there is nothing older to ask for.
+  $("olderBtn").style.display = !noOlder && (shots.length >= 10 || older.length) ? "" : "none";
+  const sig = JSON.stringify([[...handled].length, days, savedCoffees.map(c => c.id), all.map(s =>
     [s.timestamp, s.rating, s.notes, s.grindSetting, s.yieldGrams, s.profileName,
      s.grindSource, s.verdict, s.comparedTo, s.previous, s.coffeeId, handled.has(s.timestamp), s.diagnosis && s.diagnosis.headline])]);
   const typing = document.activeElement &&
     (document.activeElement.closest("#shotList") || document.activeElement.closest("#lastShot"));
   if (sig === shotSig || typing) return;
   shotSig = sig;
-  // The newest shot is on Today; unless you've dealt with it, it isn't repeated below.
-  const filed = !shots[0] || handled.has(shots[0].timestamp);
   renderLastShot(shots[0]);
-  renderShotList(filed ? shots : shots.slice(1));
+  renderShotList(all);
 }
+
+// ── older shots, a page at a time ───────────────────────────────────────
+// The "+" in a timestamp has to be encoded, or it arrives as a space.
+const shotPage = async before =>
+  (await fetch("/api/shots?before=" + encodeURIComponent(before))).json();
+
+// Pages until there are `want` older shots than the newest ten, or no more.
+async function loadOlder(want) {
+  let got = [], before = lastShots[lastShots.length - 1].timestamp, more = true;
+  while (more && got.length < want) {
+    const d = await shotPage(before);
+    if (d.error) throw new Error(d.error);
+    got = got.concat(d.shots);
+    more = d.more && d.shots.length > 0;
+    if (more) before = got[got.length - 1].timestamp;
+  }
+  older = got;
+  noOlder = !more;
+}
+
+$("olderBtn").onclick = async () => {
+  const b = $("olderBtn");
+  b.disabled = true;
+  try { await loadOlder(older.length + 1); shotSig = null; renderShots(lastShots); }
+  catch (e) { alert("Couldn't load older shots."); }
+  b.disabled = false;
+};
 
 // Today: the last shot's ring, then the controls — that's the loop.
 function renderLastShot(s) {
@@ -1303,9 +1346,19 @@ function comparedLine(p) {
 
 function verdictRow(s) {
   const ts = esc(s.timestamp || "");
-  if (!s.coffeeId || s.coffeeId === "_unassigned")
-    return `<div class="muted" style="margin-bottom:10px">Assign this shot to a coffee to compare it.</div>
-      <button class="btn assignBtn" data-ts="${ts}" style="margin-bottom:10px">Assign to the active coffee</button>`;
+  if (!s.coffeeId || s.coffeeId === "_unassigned") {
+    if (!savedCoffees.length)
+      return `<div class="muted" style="margin-bottom:10px">Save a coffee first, then file this shot under it.</div>`;
+    const pick = draft(s.timestamp).coffee ?? activeCoffeeId;
+    return `<div class="muted">Which coffee was this? File it to compare it.</div>
+      <div class="rrow" style="margin:8px 0 10px">
+        <select class="fileas" data-ts="${ts}" aria-label="Coffee this shot was made with" dir="auto">
+          <option value="">— pick a coffee —</option>${savedCoffees.map(c =>
+            `<option value="${esc(c.id)}"${c.id === pick ? " selected" : ""}>${esc(coffeeLabel(c))}</option>`).join("")}
+        </select>
+        <button class="btn assignBtn" data-ts="${ts}">File it</button>
+      </div>`;
+  }
   const p = s.previous;
   if (!p) return `<div class="muted" style="margin-bottom:10px">No recent shot of this coffee to compare with. Next time I'll ask how it compares.</div>`;
   return `<div style="margin-bottom:8px">How was it next to ${esc(comparedLine(p))}?</div>
@@ -1448,52 +1501,64 @@ function fixLabel(sug) {
   return "Push the change";
 }
 
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+function dayName(ts) {
+  const d = String(ts || "").slice(0, 10);
+  if (d === days[0]) return "Today";
+  if (d === days[1]) return "Yesterday";
+  const [y, m, n] = d.split("-");
+  if (!MONTHS[m - 1]) return "Undated";
+  return `${+n} ${MONTHS[m - 1]}${y === String(days[0]).slice(0, 4) ? "" : " " + y}`;
+}
+
 function renderShotList(arr) {
   const el = $("shotList");
-  if (!arr.length) { el.innerHTML = `<div class="muted">Nothing earlier.</div>`; return; }
-  el.innerHTML = arr.map(s => {
-    const ts = esc(s.timestamp || "");
-    const time = fmtClock(s.timestamp);
+  if (!arr.length) { el.innerHTML = `<div class="muted">No shots recorded yet.</div>`; return; }
+  let html = "", day = null;
+  for (const s of arr) {
+    const ts = esc(s.timestamp || ""), name = dayName(s.timestamp);
     const y = (s.yieldGrams || s.finalWeightGrams) || null;
-    const nums = `${y ? y.toFixed(0) + "g" : "—"} / ${
-                   s.durationSeconds != null ? s.durationSeconds.toFixed(0) + "s" : "—"}`;
-    const brief = (s.diagnosis && s.diagnosis.headline) ? s.diagnosis.headline
-                : (s.anomalies||[]).length ? "⚠ " + (s.anomalies).map(a => FLAGS[a]||a).join(" · ")
-                : (s.profileName || "");
-    return `<button class="row1" data-open="${ts}" aria-expanded="false">
-        <span class="t num">${esc(time)}</span>
-        <span class="n num">${esc(nums)}</span>
-        <span class="st">${esc(s.rating ? stars(s.rating) : "")}</span>
-        <span class="vd" dir="auto">${esc(brief)}</span>
-        <span class="ch">›</span>
+    const nums = `${y ? y.toFixed(0) + " g" : "— g"} in ${
+                   s.durationSeconds != null ? s.durationSeconds.toFixed(0) + " s" : "— s"}`;
+    const sub = [fmtClock(s.timestamp), s.profileName,
+                 !s.coffeeId || s.coffeeId === "_unassigned" ? "not filed" : "",
+                 (s.anomalies || []).length ? "⚠" : ""].filter(Boolean).join(" · ");
+    if (name !== day) {
+      html += `${day === null ? "" : "</div>"}<h2 class="sec">${esc(name)}</h2><div class="card list">`;
+      day = name;
+    }
+    html += `<button class="row1" data-open="${ts}" aria-expanded="false">
+        ${ring(s.ring, 52)}
+        <span class="txt"><b class="num">${esc(nums)}</b><span dir="auto">${esc(sub)}</span></span>
+        <span class="ch" aria-hidden="true">›</span>
       </button>
       <div class="detail" id="d-${ts}" hidden>
         ${flagLine(s)}
-        <div class="muted" style="margin-bottom:8px" dir="auto">${esc(s.coffeeName || s.coffeeId || "")} · ${esc(s.profileName || "")}</div>
+        <div class="muted" style="margin-bottom:8px" dir="auto">${esc(beanOf(s))} · ${esc(s.profileName || "")}</div>
         ${rateBlock(s, false)}
-        ${handled.has(s.timestamp) && arr[0] === s
-          ? `<button class="btn reopenShot" data-ts="${ts}" style="margin-bottom:10px">Reopen this one</button>` : ""}
+        ${endedLine(s)}
         <div class="chart" id="chart-${ts}"></div>
       </div>`;
-  }).join("");
+  }
+  el.innerHTML = html + "</div>";
   el.querySelectorAll(".row1[data-open]").forEach(r => r.onclick = () => {
-    const ts = r.getAttribute("data-open"), det = $("d-" + ts);
+    const ts = r.getAttribute("data-open"), det = el.querySelector(`[id="d-${ts}"]`);
     const open = !det.hidden;
     det.hidden = open; r.setAttribute("aria-expanded", String(!open));
     expanded = open ? null : ts;
   });
   arr.forEach(s => wireShot(el, s));
-  if (expanded && $("d-" + expanded)) {
-    $("d-" + expanded).hidden = false;
-    const r = el.querySelector(`.row1[data-open="${expanded}"]`);
-    if (r) r.setAttribute("aria-expanded", "true");
+  const det = expanded && el.querySelector(`[id="d-${expanded}"]`);
+  if (det) {
+    det.hidden = false;
+    el.querySelector(`.row1[data-open="${expanded}"]`).setAttribute("aria-expanded", "true");
   }
 }
 
 function wireShot(scope, s) {
   const ts = s.timestamp;
   const keep = (key, value) => drafts.set(ts, {...draft(ts), [key]: value});
-  for (const [cls, key] of [["grind","grind"], ["notes","notes"], ["yield","yield"], ["prof","prof"]])
+  for (const [cls, key] of [["grind","grind"], ["notes","notes"], ["yield","yield"], ["prof","prof"], ["fileas","coffee"]])
     scope.querySelectorAll(`.${cls}[data-ts="${ts}"]`).forEach(x => x.oninput = () => {
       keep(key, x.value);
       if (key !== "grind") return;
@@ -1514,7 +1579,8 @@ function wireShot(scope, s) {
   scope.querySelectorAll(`.gsave[data-ts="${ts}"]`).forEach(b => b.onclick = () => saveGrind(scope, s, b));
   scope.querySelectorAll(`.rsave[data-ts="${ts}"]`).forEach(b => b.onclick = () => rateShot(scope, s, b));
   scope.querySelectorAll(`.rchart[data-ts="${ts}"]`).forEach(b => b.onclick = () => toggleChart(scope, ts));
-  scope.querySelectorAll(`.assignBtn[data-ts="${ts}"]`).forEach(b => b.onclick = () => assignShot(ts));
+  scope.querySelectorAll(`.assignBtn[data-ts="${ts}"]`).forEach(b => b.onclick = () =>
+    assignShot(ts, scope.querySelector(`.fileas[data-ts="${ts}"]`).value));
   scope.querySelectorAll(`.applyFix[data-ts="${ts}"]`).forEach(b => b.onclick = () => applyFix(s));
   scope.querySelectorAll(`.doneShot[data-ts="${ts}"]`).forEach(b => b.onclick = () => markHandled(ts));
   scope.querySelectorAll(`.reopenShot[data-ts="${ts}"]`).forEach(b => b.onclick = () => unmarkHandled(ts));
@@ -1523,6 +1589,8 @@ function wireShot(scope, s) {
 // Redraw after a save, even though the tap left focus inside the card.
 async function redraw() {
   if (document.activeElement) document.activeElement.blur();
+  // Older pages don't come with the poll: read the same number again.
+  if (older.length) { try { await loadOlder(older.length); } catch (e) {} }
   shotSig = null;
   await refresh();
 }
@@ -1589,12 +1657,14 @@ function applyFix(s) {
            c ? {id: c.id, name: c.name, roaster: c.roaster || ""} : {name: s.coffeeName || "", roaster: ""});
 }
 
-async function assignShot(ts) {
-  const id = activeCoffeeId;
-  if (!id) { sheet("beanSheet", true); return; }
-  await fetch("/api/shots/assign", {method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({timestamp: ts, coffeeId: id})});
-  redraw();
+async function assignShot(ts, id) {
+  if (!id) return;
+  try {
+    const j = await (await fetch("/api/shots/assign", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify({timestamp: ts, coffeeId: id})})).json();
+    if (!j.ok) alert(j.error || "Couldn't file that shot.");
+  } catch (e) { alert(String(e)); }
+  await redraw();
 }
 
 // The newest shot's card shows its curve unasked. It is redrawn with the card, so

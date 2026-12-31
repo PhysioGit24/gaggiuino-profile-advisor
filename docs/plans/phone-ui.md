@@ -124,9 +124,9 @@ Files: `web.py`, `tests/test_offline.py`, `tests/test_engine.py`
 ### 6. Shots
 Files: `web.py`, `tests/test_offline.py`
 
-- [ ] Shots grouped under Today, Yesterday, then the date, each with its small ring. Tapping
+- [x] Shots grouped under Today, Yesterday, then the date, each with its small ring. Tapping
   one opens it with the same controls as Today. "Show older" loads the next page.
-- [ ] An unassigned shot can be filed under any saved coffee, not only the active one, through
+- [x] An unassigned shot can be filed under any saved coffee, not only the active one, through
   the existing `/api/shots/assign`. Shots imported from the SD card arrive unassigned.
 
 ### 7. Coffees

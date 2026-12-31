@@ -140,6 +140,17 @@ def test_today_shows_the_ring_the_live_shot_and_the_taste_note():
     assert "const W = 320" in page and "font-size:12px" in page
 
 
+def test_the_shots_tab_groups_by_day_pages_and_files_under_any_coffee():
+    from advisor import web
+
+    page = web._PAGE
+    for marker in ("dayName", '"Yesterday"', "ring(s.ring, 52)", 'id="olderBtn"',
+                   "encodeURIComponent(before)", 'class="fileas"', "Save a coffee first"):
+        assert marker in page, marker
+    # The shot is filed under the coffee picked, not whichever is active.
+    assert "assignShot(ts, scope.querySelector(`.fileas" in page
+
+
 def test_nothing_writes_to_the_machine_outside_push_profile():
     """The read-only guarantee, enforced rather than asserted.
 
