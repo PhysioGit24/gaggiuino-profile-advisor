@@ -84,7 +84,7 @@ Files: `src/advisor/card.py`, `src/advisor/capture.py`, `src/advisor/web.py`, `t
   live capture still records; the warning clears; the plug's idle timer isn't touched.
 
 ### 4. Docs
-- [ ] README "Recording shots", "Shot capture" and the `import-shots` row; CLAUDE.md layout and
+- [x] README "Recording shots", "Shot capture" and the `import-shots` row; CLAUDE.md layout and
       hardware lines (card confirmed 2026-12-31, automatic); the storage part of `docs/DESIGN.md`.
 
 ### 5. Finish

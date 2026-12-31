@@ -45,7 +45,7 @@ problem, what was left out and why, and how it was built by directing AI agents.
   check.
 - **Records your shots.** It captures the *actual* brew trace (pressure / flow /
   temperature / weight) live during the shot, tagged to the coffee and profile. No
-  memory card needed.
+  memory card needed; with one, shots it missed are fetched from it.
 - **Diagnoses a shot.** Rate it, add a word on the taste, and it names the one thing
   to change next.
 - **Web UI + CLI**, in English, reachable from any device on your network. Coffee
@@ -159,8 +159,8 @@ systemd rather than spawning a second copy.
 ### Shot capture
 
 Shots are captured live from the machine's telemetry, so the server has to be
-running when you pull one. (With a memory card in the machine there may be a second
-chance: see [Recording shots](#recording-shots).) **Set the active
+running when you pull one. (With a memory card in the machine, a missed shot is
+fetched later: see [Recording shots](#recording-shots).) **Set the active
 coffee in the Brewing card before you pull**, or the shot is filed as unassigned
 (you can reassign it afterwards).
 
@@ -364,7 +364,7 @@ else) — inputs and rendered names keep `dir="auto"`.
 | `coffees` | List your saved coffee library; `--delete "<name-or-id>"`. |
 | `capture` | Foreground shot watcher (records brews); prints the machine's live status fields. |
 | `shots` | List recorded shots; `--coffee <id>`. |
-| `import-shots` | List the shots on the machine's memory card and mark the ones not recorded here. `--apply` saves those. |
+| `import-shots` | List the shots on the machine's memory card and mark the ones not recorded here. `--apply` saves those. `serve` also does this by itself. |
 | `probe` | Dump the machine's live API contract and weight source (read-only). `--save` remembers the address. |
 | `power` | Switch the machine's mains power via its smart plug: `status` / `on` / `off` / `setup` / `identify` / `discover`. |
 | `diagnose` | Read a captured shot and say what to change next. `--rate N --notes "..." --grind X`. |
@@ -463,10 +463,15 @@ recommender's history fast-path — a shot you liked becomes next time's recomme
 The yield is read from the pour itself, so the cup's weight before the tare and the
 cup being lifted off don't count.
 
-With a memory card in the machine, `recommend import-shots` lists the shots saved on
-it and marks the ones live capture missed. It only lists them until you pass
-`--apply`, which saves the missing ones as *unassigned*. This is written against the
-API of firmware `c929939` and hasn't imported a shot from a real machine yet.
+With a memory card in the machine, the web UI also fills gaps by itself. Once the
+machine has been on and idle for a minute after the app starts or reconnects, it
+reads the shots saved since its last check and saves the ones live capture missed,
+as *unassigned*. It reads them one at a time, never while a shot is running. If the
+card can't be read, the page says so and live capture carries on as before. The
+card is only read, never written.
+
+`recommend import-shots` does the same comparison by hand over the newest shots. It
+only lists them until you pass `--apply`.
 
 ---
 
@@ -514,7 +519,8 @@ This tool talks to a real espresso machine. The guardrails, in order of importan
   in your browser can't push a profile or switch the machine on. If you reach the app
   by a public-looking name (a VPN or your own domain), list it in `GPA_ALLOWED_HOSTS`,
   comma-separated. Don't expose the port to the internet.
-- **Reading is read-only.** Shot capture only polls `GET` endpoints; it never writes.
+- **Reading is read-only.** Shot capture and the memory-card import only send `GET`
+  requests; they never write.
 
 ---
 
@@ -573,7 +579,6 @@ and the design trade-offs — see **[`docs/DESIGN.md`](docs/DESIGN.md)**.
 
 - **Now:** profile recommendation, library, photo scan, renamed/adjusted push, shot
   capture, and shot diagnosis.
-- **Next:** confirm the memory-card import on a real machine, then run it automatically.
 - **Later:** a separate Bayesian-optimization loop that consumes this tool's output as
   a cold-start prior and learns each bean's ideal profile from rated shots.
 
