@@ -48,6 +48,7 @@ _PAGE = """<!doctype html>
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#120d0a">
 <title>Gaggiuino</title>
+<link rel="icon" href="data:,">
 <style>
   @font-face { font-family:BG; src:url(/font.woff2) format("woff2"); font-weight:600 800; font-display:swap; }
   :root {
@@ -91,6 +92,9 @@ _PAGE = """<!doctype html>
   .ringbox > svg { width:min(320px, 100%, 42vh); height:auto; overflow:visible; }
   .mid { position:absolute; text-align:center; display:flex; flex-direction:column; gap:2px;
     color:#d9c6b6; max-width:62%; }
+  /* a long profile name stays inside the ring: two lines, then an ellipsis */
+  .mid .pn { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+    overflow-wrap:anywhere; align-self:center; max-width:min(150px, 19.5vh); }
   .big { font-size:60px; line-height:1; font-weight:800; color:var(--ink); }
   .big small { font-size:26px; }
 
@@ -137,7 +141,7 @@ _PAGE = """<!doctype html>
   .ovrf input { width:100%; }
   .ovrf .was { display:block; color:var(--muted); font-size:11px; margin-top:3px; min-height:14px; }
   .ovrf input.changed { border-color:var(--accent); color:var(--accent); }
-  .ovrRemember { display:block; color:var(--muted); font-size:12px; margin:6px 0 10px; }
+  .ovrRemember { display:flex; align-items:center; min-height:44px; color:var(--muted); font-size:12px; }
   .ovrRemember input { width:auto; margin-inline-end:6px; }
 
   /* profile comparison */
@@ -265,7 +269,7 @@ _PAGE = """<!doctype html>
   /* Uniform scaling now: the chart used to be stretched to a fixed height, which
      would stretch the axis labels with it. A slightly shorter chart with legible
      numbers beats a taller one with squashed ones. */
-  .ax { fill:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+  .ax { fill:var(--muted); font-size:13.5px; font-variant-numeric:tabular-nums; }
   .legend { display:flex; gap:4px 14px; font-size:12px; color:var(--muted); margin-top:4px; flex-wrap:wrap; }
   .legend i { display:inline-block; width:10px; height:2px; vertical-align:middle; margin-inline-end:5px; }
   .legend b { font-weight:600; font-variant-numeric:tabular-nums; color:var(--ink); }
@@ -295,7 +299,7 @@ _PAGE = """<!doctype html>
              padding:9px 11px; margin:14px 0 0; font-size:12.5px; color:var(--muted);
              line-height:1.55; border-radius:0 5px 5px 0; }
   .f.chk { display:flex; align-items:flex-end; }
-  .f.chk label { display:flex; align-items:center; gap:7px; margin:0 0 9px; cursor:pointer; }
+  .f.chk label { display:flex; align-items:center; gap:7px; min-height:44px; margin:0; cursor:pointer; }
   .f.chk input { width:auto; margin:0; }
   @keyframes flash { from { border-color:var(--accent); } to { border-color:var(--line); } }
   .filled { animation:flash 1.2s ease-out; }
@@ -312,7 +316,7 @@ _PAGE = """<!doctype html>
   #machineBack { position:fixed; top:calc(env(safe-area-inset-top) + 10px); inset-inline-start:10px;
     z-index:61; background:rgba(18,13,10,.92); border:1px solid var(--line); color:var(--ink);
     padding:8px 14px; font-size:13px; font-weight:600; backdrop-filter:blur(6px); }
-  #machineOff { padding:24px; }
+  #machineOff { padding:calc(env(safe-area-inset-top) + 66px) 24px 24px; }   /* clear of "back" */
 
   /* sheets */
   .sheet { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:70; display:none;
@@ -527,8 +531,8 @@ _PAGE = """<!doctype html>
 </div>
 
 <!-- ─────────── sheets ─────────── -->
-<div class="sheet" id="beanSheet"><div>
-  <h3>Which coffee are you brewing?</h3>
+<div class="sheet" id="beanSheet"><div role="dialog" aria-modal="true" aria-labelledby="beanSheetTitle" tabindex="-1">
+  <h3 id="beanSheetTitle">Which coffee are you brewing?</h3>
   <div class="muted" style="margin-bottom:14px">Shots get filed against this.</div>
   <select id="activeSel" aria-label="Coffee"><option value="">— none —</option></select>
   <div style="display:flex; gap:8px; margin-top:14px">
@@ -537,8 +541,8 @@ _PAGE = """<!doctype html>
   </div>
 </div></div>
 
-<div class="sheet" id="pushSheet"><div>
-  <h3>Push to the machine?</h3>
+<div class="sheet" id="pushSheet"><div role="dialog" aria-modal="true" aria-labelledby="pushSheetTitle" tabindex="-1">
+  <h3 id="pushSheetTitle">Push to the machine?</h3>
   <div class="ovr">
     <div class="ovrf"><label for="ovrTemp">Temperature °C</label>
       <input id="ovrTemp" type="number" step="0.5" inputmode="decimal">
@@ -610,18 +614,27 @@ function loadFrame() {
   $("machineFrame").src = `http://${machineHost}/`;
 }
 
+// A sheet takes focus while open and gives it back to what opened it.
+let opener = null;
+function layer(el, on) {
+  el.classList.toggle("on", on);
+  if (!el.matches(".sheet")) return;
+  if (on) { opener = document.activeElement; el.firstElementChild.focus(); }
+  else if (opener) { opener.focus(); opener = null; }
+}
+
 // Sheets and the machine's screen sit on top of a tab. Opening one adds a
 // history entry, so the phone's back button closes it instead of leaving.
 function sheet(id, on) {
   const el = $(id);
   if (el.classList.contains("on") === on) return;
-  el.classList.toggle("on", on);
+  layer(el, on);
   if (on) history.pushState({layer: id}, "");
   else if (history.state && history.state.layer === id) history.back();
 }
 window.onpopstate = () => {
   const open = document.querySelectorAll(".sheet.on, #machine.on");
-  if (open.length) { open.forEach(x => x.classList.remove("on")); return; }
+  if (open.length) { open.forEach(x => layer(x, false)); return; }
   const v = document.body.dataset.view;
   if (SUB.includes(v) && !history.state && showView(parentView(v)) === false)
     history.pushState({sub: true}, "");
@@ -632,7 +645,7 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => showView(
 $("machineBtn").onclick    = () => { sheet("machine", true); loadFrame(); refresh(); };
 $("machineBack").onclick   = () => sheet("machine", false);
 $("backFromSim").onclick   = () => showView(simFrom);
-$("changeBean").onclick    = () => sheet("beanSheet", true);
+$("changeBean").onclick    = () => { $("activeSel").value = activeCoffeeId || ""; sheet("beanSheet", true); };
 $("beanClose").onclick     = () => sheet("beanSheet", false);
 $("modalCancel").onclick   = () => sheet("pushSheet", false);
 document.querySelectorAll(".sheet").forEach(s =>
@@ -1488,7 +1501,7 @@ function renderLive(d, st) {
   const points = Array.from({length: Math.floor(at) + 1}, (_, i) => last = live.p[i] ?? last);
   $("hero").innerHTML = ring(points, 320, {frac: at / 60, track: true}) +
     `<div class="mid"><span>Shot time</span><b class="big num">${at.toFixed(0)}<small> s</small></b>
-      <span dir="auto">${esc(d.shotProfileName || "")}</span></div>`;
+      <span class="pn" dir="auto">${esc(d.shotProfileName || "")}</span></div>`;
   $("livePressure").textContent = st.pressure != null ? st.pressure.toFixed(1) : "—";
   // A flat 0.0 is this machine's "no scale reading", not a weight.
   $("liveGrams").textContent = st.weight ? st.weight.toFixed(1) : "—";
@@ -1624,7 +1637,7 @@ function renderLastShot(s) {
     $("todayTitle").textContent = !s || String(s.timestamp).slice(0, 10) === days[0] ? "Today's shot" : "Last shot";
     $("hero").innerHTML = ring(s && s.ring, 320, {dots: !!s}) + `<div class="mid">` + (s
       ? `<b class="big num">${s.durationSeconds != null ? s.durationSeconds.toFixed(0) : "—"}<small> s</small></b>
-         <span>${shotYield(s)} g out · <bdi>${esc(s.profileName || "")}</bdi></span>`
+         <span class="pn">${shotYield(s)} g out · <bdi>${esc(s.profileName || "")}</bdi></span>`
       : `<b class="big">—</b><span>no shots yet</span>`) + `</div>`;
     $("heroNote").textContent = s ? `${beanOf(s)} · ${fmtWhen(s.timestamp)}` : "";
   }
@@ -1643,7 +1656,7 @@ function renderLastShot(s) {
   showLeadChart(s.timestamp);
 }
 
-const beanOf = s => s.coffeeName || (s.coffeeId === "_unassigned" ? "" : s.coffeeId) || "not filed";
+const beanOf = s => s.coffeeName || (savedCoffees.find(c => c.id === s.coffeeId) || {}).name || (s.coffeeId === "_unassigned" ? "" : s.coffeeId) || "not filed";
 
 const flagLine = s => (s.anomalies || []).length
   ? `<div class="flags">⚠ ${esc((s.anomalies).map(a => FLAGS[a] || a).join(" · "))}</div>` : "";
@@ -1667,7 +1680,7 @@ let days = [];
 
 function fmtWhen(ts) {
   const d = String(ts || "").slice(0, 10);
-  return `${d === days[0] ? "today" : d === days[1] ? "yesterday" : d} ${fmtClock(ts)}`;
+  return `${d === days[0] ? "today" : d === days[1] ? "yesterday" : dayName(ts)} ${fmtClock(ts)}`;
 }
 
 function comparedLine(p) {
@@ -1682,7 +1695,7 @@ function verdictRow(s) {
   if (!s.coffeeId || s.coffeeId === "_unassigned") {
     if (!savedCoffees.length)
       return `<div class="muted" style="margin-bottom:10px">Save a coffee first, then file this shot under it.</div>`;
-    const pick = draft(s.timestamp).coffee ?? activeCoffeeId;
+    const pick = draft(s.timestamp).coffee ?? "";
     return `<div class="muted">Which coffee was this? File it to compare it.</div>
       <div class="rrow" style="margin:8px 0 10px">
         <select class="fileas" data-ts="${ts}" aria-label="Coffee this shot was made with" dir="auto">
@@ -1749,7 +1762,7 @@ function rateBlock(s, lead) {
       <summary>More</summary>
       <div class="muted" style="margin-bottom:7px">How was it?</div>
       <div class="stars">${[1,2,3,4,5].map(n =>
-        `<button class="star${rating === n ? " on" : ""}" data-ts="${ts}" data-rate="${n}">${n}</button>`).join("")}</div>
+        `<button class="star${rating === n ? " on" : ""}" data-ts="${ts}" data-rate="${n}" aria-pressed="${rating === n}">${n}</button>`).join("")}</div>
       <div class="rrow">
         <input class="yield num" aria-label="Yield in grams" data-ts="${ts}" dir="ltr" inputmode="decimal"
                placeholder="${s.finalWeightGrams ? "yield g" : "yield g — type it"}"
@@ -1900,8 +1913,9 @@ function wireShot(scope, s) {
       row.querySelector(".gsave").hidden = !unsaved(s, x.value);
     });
   scope.querySelectorAll(`.star[data-ts="${ts}"]`).forEach(b => b.onclick = () => {
-    scope.querySelectorAll(`.star[data-ts="${ts}"]`).forEach(x => x.classList.remove("on"));
-    b.classList.add("on");
+    scope.querySelectorAll(`.star[data-ts="${ts}"]`).forEach(x => {
+      x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b));
+    });
     keep("rating", Number(b.getAttribute("data-rate")));
   });
   scope.querySelectorAll(`.more[data-ts="${ts}"] summary`).forEach(x =>
@@ -2045,7 +2059,8 @@ async function toggleChart(scope, ts) {
 // shape, not a measurement.
 function shotChart(tr, meta) {
   const t = tr.t || [];
-  if (t.length < 2) return "";
+  const none = `<div class="muted" style="margin-top:10px">No curve — this shot recorded no readings.</div>`;
+  if (t.length < 2) return none;
   // Compact is the same renderer at card size — a second chart function would
   // be a second thing to keep honest.
   const small = meta && meta.compact;
@@ -2092,7 +2107,7 @@ function shotChart(tr, meta) {
     legend += `<span><i style="background:${sr.colour}${sr.faint ? ";opacity:.45" : ""}"></i>${esc(sr.label)}
       <b>${peak(sr.key).toFixed(1)} ${esc(sr.unit)}</b></span>`;
   }
-  if (!paths) return `<div class="muted" style="margin-top:10px">No curve — this shot recorded no readings.</div>`;
+  if (!paths) return none;
 
   // Four bands, so the left and right axes share their gridlines.
   const BANDS = 4;

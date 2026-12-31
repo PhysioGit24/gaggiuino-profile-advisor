@@ -137,7 +137,7 @@ def test_today_shows_the_ring_the_live_shot_and_the_taste_note():
     # The note box opens on the words diagnose.py really uses.
     assert "tasting note" in (ROOT / "src" / "advisor" / "diagnose.py").read_text()
     # The chart is drawn near a phone's width, so its labels stay readable.
-    assert "const W = 320" in page and "font-size:12px" in page
+    assert "const W = 320" in page and ".ax { fill:var(--muted); font-size:13.5px" in page
 
 
 def test_the_shots_tab_groups_by_day_pages_and_files_under_any_coffee():
@@ -901,6 +901,19 @@ def test_the_push_sheet_only_confirms_what_it_showed():
     assert "pushedFromShot = null" in opening and "previewed = null" in opening
     fix = js[js.index("function applyFix("):js.index("async function assignShot(")]
     assert fix.index("openPush(s.") < fix.index("pushedFromShot = s.timestamp")
+
+
+def test_the_small_phone_fixes_stay_in_the_page():
+    from advisor import web
+
+    page = web._PAGE
+    assert 'draft(s.timestamp).coffee ?? ""' in page, "filing preselects nothing"
+    assert '$("activeSel").value = activeCoffeeId' in page
+    assert "if (t.length < 2) return none" in page
+    assert '<link rel="icon" href="data:,">' in page
+    assert page.count('role="dialog" aria-modal="true" aria-labelledby=') == 2
+    assert 'aria-pressed="${rating === n}"' in page
+    assert page.count('<span class="pn"') == 2
 
 
 def test_the_fast_limit_is_calibrated_on_whole_shot_length():
