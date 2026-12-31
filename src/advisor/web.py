@@ -130,7 +130,7 @@ _PAGE = """<!doctype html>
   .card { margin-bottom:10px; }
 
   /* push overrides */
-  .ovr { display:flex; gap:8px; margin:10px 0 4px; }
+  .ovr { display:flex; gap:8px; margin:10px 0 4px; align-items:flex-end; }
   .ovrf { flex:1; }
   .ovrf label { display:block; color:var(--muted); font-size:12px; text-transform:uppercase;
     letter-spacing:.07em; margin-bottom:4px; }
@@ -144,6 +144,12 @@ _PAGE = """<!doctype html>
   .simcard { background:var(--panel); border:1px solid transparent; border-radius:18px;
     padding:14px; margin-bottom:10px; }
   .simcard.out { opacity:.55; }
+  .simcard summary { display:block; min-height:44px; cursor:pointer; list-style:none; }
+  .simcard summary::-webkit-details-marker { display:none; }
+  .simcard .one { display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden;
+    color:var(--muted); font-size:14px; margin-top:3px; }
+  .simcard[open] .one { display:none; }
+  .simcard > svg { margin-top:12px; }
   .simcard .hd { display:flex; justify-content:space-between; align-items:baseline; gap:10px; }
   .simcard .nm { font-size:14px; font-weight:600; }
   .simcard .sc { font-variant-numeric:tabular-nums; font-size:16px; font-weight:700; color:var(--accent); }
@@ -158,11 +164,9 @@ _PAGE = """<!doctype html>
     font-size:12px; color:var(--ink); }
   .simcard .real b { color:var(--accent); }
   .simcard .twin { color:var(--muted); font-size:11px; margin-top:3px; }
-  .simcard .tasteline { font-size:13px; line-height:1.55; margin:8px 0 2px; }
   .simcard li.tst { color:var(--ink); }
   .simcard li.tst .bc { color:var(--muted); font-size:11px; }
   .simcard.isref { border-color:var(--accent); }
-  .simcard .ref { color:var(--accent); font-size:12px; margin-top:7px; }
 
   /* machine profiles */
   .fam { border-top:1px solid var(--line); padding:9px 0; }
@@ -318,6 +322,8 @@ _PAGE = """<!doctype html>
     padding:20px 20px calc(env(safe-area-inset-bottom) + 20px); width:100%; max-width:430px;
     max-height:88vh; overflow:auto; }
   .sheet h3 { margin:0 0 4px; font-size:17px; }
+  #modalChanges { margin:0 0 10px; padding-inline-start:18px; text-align:left; }
+  #modalChanges:empty { display:none; }
   pre { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:11px;
     overflow:auto; font-size:11.5px; max-height:230px; margin:10px 0; }
   @media (prefers-reduced-motion:reduce) {
@@ -378,12 +384,13 @@ _PAGE = """<!doctype html>
   <div class="f" id="simRefWrap" style="display:none"><label for="simRef">Compared against</label>
     <select id="simRef"></select>
   </div>
-  <div class="muted" style="font-size:11px; line-height:1.5; margin:8px 0 14px">
+  <details class="more" style="margin-bottom:8px"><summary>How to read this</summary>
+  <div class="muted">
     Every profile is described as a <b>difference from the one above</b> — same bean, same
     grind, same dose. These are directions, not promises: your grind moves the cup further
     than any of them. The curves are what each profile <b>commands</b>; phase lengths are
     ceilings and most end early on the conditions marked under them.
-  </div>
+  </div></details>
   <div id="simList"></div>
 </div>
 
@@ -458,21 +465,24 @@ _PAGE = """<!doctype html>
 <!-- ─────────── MACHINE ─────────── -->
 <div class="wrap" id="v-machine" style="display:none">
   <div class="head"><h1>Machine</h1></div>
-  <button class="bigbtn" id="machineBtn" style="margin:0 0 10px">Open the machine's screen</button>
-  <h2 class="sec">On the machine</h2>
-  <div id="machinePanel" class="muted">—</div>
-  <h2 class="sec">Settings</h2>
   <div class="card">
-  <div class="f"><label for="machineHost">Machine address</label>
-    <div style="display:flex; gap:8px">
-      <input id="machineHost" dir="ltr" placeholder="gaggiuino.local">
-      <button class="btn" id="machineHostBtn">Save</button>
-    </div>
-    <div class="muted" style="margin-top:6px" id="hostHint"></div>
+    <div class="status"><span class="dot off" id="mDot"></span><span class="temp num" id="mTemp">—</span>
+      <span class="lbl" id="mStatus">connecting…</span>
+      <button class="pill" id="mPower" style="display:none"></button></div>
+    <div class="muted" id="plugInfo">—</div>
   </div>
-  <div class="f"><label>Smart plug</label><div class="muted" id="plugInfo">—</div></div>
-  <div class="f"><label>Your standing preferences</label>
-    <div class="muted" style="font-size:11px; line-height:1.5; margin-bottom:8px">
+  <div class="card">
+    <div class="f" style="margin:0"><label for="machineHost">Machine address</label>
+      <div style="display:flex; gap:8px">
+        <input id="machineHost" dir="ltr" placeholder="gaggiuino.local">
+        <button class="btn" id="machineHostBtn">Save</button>
+      </div>
+      <div class="muted" style="margin-top:6px" id="hostHint"></div>
+    </div>
+  </div>
+  <h2 class="sec">Your preferences</h2>
+  <div class="card">
+    <div class="muted" style="margin-bottom:8px">
       Applied to every recommendation, before the 88–96°C limit. A number pinned to a
       specific bean beats these.
     </div>
@@ -488,14 +498,17 @@ _PAGE = """<!doctype html>
       <button class="btn" id="prefReset">Clear</button>
     </div>
   </div>
-  <div class="f"><label>What your shots have taught it</label>
+  <h2 class="sec">What your shots taught it</h2>
+  <div class="card">
     <div id="calibBody" class="muted">—</div>
     <div style="display:flex; gap:8px; margin-top:10px">
       <button class="btn" id="calibToggle">—</button>
       <button class="btn" id="calibRefresh">Recompute</button>
     </div>
   </div>
-  </div>
+  <h2 class="sec">On the machine</h2>
+  <div id="machinePanel" class="muted">—</div>
+  <button class="bigbtn" id="machineBtn">Open the machine's screen</button>
 </div>
 
 <nav aria-label="Sections">
@@ -539,9 +552,10 @@ _PAGE = """<!doctype html>
   <div class="err" id="ovrErr"></div>
   <label class="ovrRemember"><input type="checkbox" id="ovrRemember">
     Remember these for this bean</label>
-  <p id="modalWillDo" class="muted"></p>
-  <p id="modalBounds"></p>
-  <pre id="modalProfile" dir="ltr"></pre>
+  <p id="modalWillDo"></p>
+  <ul id="modalChanges" dir="ltr"></ul>
+  <p id="modalBounds" role="status"></p>
+  <details class="more"><summary>Raw JSON</summary><pre id="modalProfile" dir="ltr"></pre></details>
   <div style="display:flex; gap:8px">
     <button class="btn primary" id="modalConfirm">Confirm push</button>
     <button class="btn" id="modalCancel">Cancel</button>
@@ -639,9 +653,9 @@ function ring(points, size, opts) {
     const x = Math.min(m - 1, Math.max(0, i / n * m - .5)), k = Math.floor(x);
     return p[k] + (p[Math.min(m - 1, k + 1)] - p[k]) * (x - k);
   });
-  const out = [], inn = [];
+  const out = [], inn = [], half = Math.max(4, m ? Math.round(n / m) : 4);  // wider while there are few points
   for (let i = 0; i <= n; i++) {
-    const near = raw.slice(Math.max(0, i - 4), i + 5);
+    const near = raw.slice(Math.max(0, i - half), i + half + 1);
     const w = wmin + (wmax - wmin) * near.reduce((a, b) => a + b, 0) / near.length / 10;
     const a = (8 + 344 * frac * i / n - 90) * Math.PI / 180;
     out.push([(R + w / 2) * Math.cos(a), (R + w / 2) * Math.sin(a)]);
@@ -696,25 +710,28 @@ function simCard(c) {
 
   const t = c.taste || {};
   const isRef = t.isReference;
-  const tasteBlock = isRef
-    ? `<div class="ref">Everything below is described against this one.</div>`
-    : t.summary
-      ? `<div class="tasteline">${esc(t.summary)}</div>` +
-        `<ul>${(t.differences || []).map(d =>
+  const tasteBlock = !isRef && t.summary
+      ? `<ul>${(t.differences || []).map(d =>
             `<li class="tst">${esc(d.text)}<span class="bc"> — ${esc(d.because)}</span></li>`).join("")}` +
         (t.forgiveness ? `<li class="tst">${esc(t.forgiveness)}</li>` : "") + `</ul>`
-      : "";
+    : "";
 
-  return `<div class="simcard${out ? " out" : ""}${isRef ? " isref" : ""}">
-    <div class="hd">
-      <span class="nm" dir="auto">${esc(c.name)}</span>
-      <span class="sc">${out ? "—" : Math.round(c.score)}</span>
-    </div>
+  // One line each until tapped: the difference that matters most.
+  const first = (t.differences || [])[0];
+  const line = out ? `Not an option here: ${c.exclusionReason || ""}`
+    : isRef ? "The others are compared with this one."
+    : first ? cap(first.text) : "Much the same cup.";
+
+  return `<details class="simcard${out ? " out" : ""}${isRef ? " isref" : ""}">
+    <summary>
+      <span class="hd"><span class="nm" dir="auto">${esc(c.name)}</span>
+        <span class="sc">${out ? "—" : Math.round(c.score)}</span></span>
+      <span class="one">${esc(line)}</span>
+    </summary>
     <div class="src">${esc((c.sources || []).join(" · "))}</div>
-    ${out ? `<div class="desc">Not an option here: ${esc(c.exclusionReason || "")}</div>`
-          : `${tasteBlock}${chart}${exits}<div class="desc">${esc(c.summary)}</div>
+    ${out ? "" : `${tasteBlock}${chart}${exits}<div class="desc">${esc(c.summary)}</div>
              <ul>${good}${bad}</ul>${twin}${real}`}
-  </div>`;
+  </details>`;
 }
 
 async function loadSimulation(coffeeId, reference) {
@@ -1191,6 +1208,7 @@ async function openPush(name, source, params, bean) {
   $("ovrErr").textContent = "";
   checkOverrides();
   $("modalResult").innerHTML = ""; $("modalConfirm").disabled = false;
+  for (const id of ["modalWillDo", "modalChanges", "modalBounds", "modalProfile"]) $(id).textContent = "";
   sheet("pushSheet", true);
   await refreshPushPreview();
 }
@@ -1203,10 +1221,11 @@ async function refreshPushPreview() {
   const d = await res.json();
   if (!res.ok) {
     $("modalWillDo").textContent = d.error || "Could not load that profile.";
-    $("modalProfile").textContent = ""; $("modalBounds").textContent = ""; $("modalConfirm").disabled = true;
+    $("modalProfile").textContent = ""; $("modalChanges").textContent = ""; $("modalBounds").textContent = ""; $("modalConfirm").disabled = true;
   } else {
-    $("modalWillDo").textContent = d.willDo;
-    $("modalBounds").className = d.boundsOk ? "" : "err";
+    $("modalWillDo").textContent = d.action;
+    $("modalChanges").innerHTML = d.changes.map(c => `<li>${esc(c)}</li>`).join("");
+    $("modalBounds").className = `banner${d.boundsOk ? "" : " bad"}`;
     $("modalBounds").textContent = d.bounds;
     $("modalProfile").textContent = JSON.stringify(d.profile, null, 2);
     if (!d.boundsOk || d.canPush === false) $("modalConfirm").disabled = true;
@@ -1474,7 +1493,7 @@ async function refresh() {
   const ready = st.temperature != null && st.targetTemperature &&
                 st.temperature >= st.targetTemperature - 1.5;
   dot.className = "dot " + (d.capturing ? "hot" : d.online ? (ready ? "on" : "hot") : "off");
-  $("temp").textContent = st.temperature != null ? `${st.temperature.toFixed(1)}°` : "—";
+  $("temp").textContent = d.online && st.temperature != null ? `${st.temperature.toFixed(1)}°` : "—";
   $("statusLbl").textContent = !d.online ? "machine offline"
     : d.capturing ? "pulling a shot"
     : ready ? "ready" : (st.targetTemperature ? `heating to ${st.targetTemperature.toFixed(0)}°` : "on");
@@ -1487,9 +1506,15 @@ async function refresh() {
     if (pw.on && pw.idleOffInSeconds != null)
       $("statusLbl").textContent += ` · off in ${Math.ceil(pw.idleOffInSeconds/60)}m`;
   } else { pb.style.display = "none"; }
+  // The Machine tab shows the same strip.
+  const mp = $("mPower");
+  mp.style.display = pb.style.display; mp.textContent = pb.textContent; mp.disabled = pb.disabled;
+  $("mDot").className = dot.className;
+  $("mTemp").textContent = $("temp").textContent;
+  $("mStatus").textContent = $("statusLbl").textContent;
   $("plugInfo").textContent = pw.configured
     ? `${pw.name || "plug"} — ${pw.on ? "on" : "off"}, auto-off after ${Math.round((pw.idleTimeoutSeconds||0)/60)} min`
-    : "Not set up. Run: recommend power setup";
+    : "Smart plug not set up. Run: recommend power setup";
 
   // warnings
   $("warnBox").innerHTML = (d.warnings || []).map(w =>
@@ -2076,8 +2101,8 @@ function shotChart(tr, meta) {
 }
 
 // ── power + settings ────────────────────────────────────────────────────
-$("powerBtn").onclick = async () => {
-  const b = $("powerBtn"), turningOn = b.textContent.indexOf("start") === 0;
+$("powerBtn").onclick = $("mPower").onclick = async e => {
+  const b = e.currentTarget, turningOn = b.textContent.indexOf("start") === 0;
   b.disabled = true; b.textContent = "…";
   try {
     const j = await (await fetch("/api/power", {method:"POST", headers:{"Content-Type":"application/json"},
@@ -2735,6 +2760,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         if not confirm:
+            action, changes = machine.push_lines(prepared)
             self._send_json(
                 {
                     "profile": prepared["profile"],
@@ -2742,7 +2768,8 @@ class _Handler(BaseHTTPRequestHandler):
                     "boundsOk": prepared["boundsOk"],
                     "newName": prepared["newName"],
                     "canPush": prepared["raw"] is not None,
-                    "willDo": machine.describe_push(prepared),
+                    "action": action,
+                    "changes": changes,
                 }
             )
             return

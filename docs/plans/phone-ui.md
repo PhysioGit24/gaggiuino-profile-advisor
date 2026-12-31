@@ -145,9 +145,9 @@ Files: `web.py`, `tests/test_offline.py`
 ### 8. Compare, push and Machine
 Files: `web.py`, `tests/test_offline.py`, `tests/test_engine.py`
 
-- [ ] Compare: one line per profile with score and one-line difference; tap for the rest.
-- [ ] Push: each change listed once, the bounds check visible, the raw JSON folded away.
-- [ ] Machine: status, power, address, preferences, what your shots taught it, profiles on
+- [x] Compare: one line per profile with score and one-line difference; tap for the rest.
+- [x] Push: each change listed once, the bounds check visible, the raw JSON folded away.
+- [x] Machine: status, power, address, preferences, what your shots taught it, profiles on
   the machine, and a button that opens the machine's own screen.
 
 ### 9. Check and document

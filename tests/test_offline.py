@@ -1719,6 +1719,13 @@ def test_the_push_preview_says_replace_or_new_version():
             "family": [{"name": "Bean"}]}
     prepared = {"host": "m", "boundsOk": True, "summary": "temp 94→93°C", "plan": plan}
     assert machine.describe_push(prepared).startswith("Replaces 'Bean' on m — temp 94→93°C")
+    action, changes = machine.push_lines(prepared)
+    assert action.startswith("Replaces 'Bean' on m") and len(changes) == len(set(changes))
+    assert changes == ["temp 94→93°C"] and not any(c in action for c in changes), "a change is listed once"
+    assert machine.push_lines({**prepared, "boundsOk": False}) == ("Nothing will be sent.", [])
+    new = {**prepared, "summary": "temp 93→93°C · yield 36→38g",
+           "plan": {**plan, "action": "create"}}
+    assert machine.push_lines(new)[1] == ["temp 93°C", "yield 36→38g"]
     prepared["plan"] = {**plan, "action": "newVersion", "name": "Bean v2", "replaceIds": []}
     said = machine.describe_push(prepared)
     assert "Creates 'Bean v2'" in said and "Both stay on the machine" in said
@@ -2186,6 +2193,17 @@ def test_an_edit_clears_what_was_emptied_and_keeps_what_was_pinned():
         assert save({**edit, "area": ""}).status_code == 200
         assert "origin" not in store.list_coffees(d)[0]
         assert save({**edit, "id": "../x"}).status_code == 404
+
+
+def test_compare_push_and_machine_screens_are_wired_up():
+    from advisor import web
+
+    page = web._PAGE
+    for marker in ('<details class="simcard', 'class="one"', "How to read this", 'id="modalChanges"',
+                   'id="modalBounds"', "<summary>Raw JSON</summary>", 'id="modalConfirm"',
+                   'id="mPower"', 'id="mStatus"', "Open the machine's screen"):
+        assert marker in page, marker
+    assert "willDo" not in page
 
 
 def test_the_coffee_screens_are_wired_up():
