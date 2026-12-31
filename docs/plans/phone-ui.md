@@ -101,13 +101,13 @@ Files: `vision.py`, `web.py`, `.env.example`, `compose.yaml`, `tests/test_offlin
 Files: `web.py`, `src/advisor/assets/bricolage.woff2`, `src/advisor/assets/OFL.txt`,
 `pyproject.toml`, `tests/test_offline.py`
 
-- [ ] Subset the font to Latin with `fonttools` in a scratch venv (not a dependency). Serve
+- [x] Subset the font to Latin with `fonttools` in a scratch venv (not a dependency). Serve
   it at `GET /font.woff2`; add the assets to package data so Docker has them.
-- [ ] Colour variables, cards, rows, buttons and bottom tab bar as in Decisions. Respect
+- [x] Colour variables, cards, rows, buttons and bottom tab bar as in Decisions. Respect
   the phone's safe areas. Each tab is a view; the last one is remembered as today.
-- [ ] `ring(points, size, opts) -> svg string`: thickness follows pressure from 0 to 10 bar,
+- [x] `ring(points, size, opts) -> svg string`: thickness follows pressure from 0 to 10 bar,
   clockwise from the top with a small gap, round ends. One function for every size.
-- [ ] Animations stop under `prefers-reduced-motion`. Sheets close with the back button.
+- [x] Animations stop under `prefers-reduced-motion`. Sheets close with the back button.
 
 ### 5. Today and the live shot
 Files: `web.py`, `tests/test_offline.py`, `tests/test_engine.py`

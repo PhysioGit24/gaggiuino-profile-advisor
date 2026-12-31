@@ -37,47 +37,68 @@ _MAX_BODY_BYTES = 12 * 1024 * 1024
 
 log = logging.getLogger(__name__)
 
+# Bricolage Grotesque, subset to Latin (OFL, see assets/OFL.txt).
+_FONT = pathlib.Path(__file__).resolve().parent / "assets" / "bricolage.woff2"
+
 _PAGE = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#120d0a">
 <title>Gaggiuino</title>
 <style>
+  @font-face { font-family:BG; src:url(/font.woff2) format("woff2"); font-weight:600 800; font-display:swap; }
   :root {
-    --bg:#0e0d0c; --panel:#171514; --line:#2a2624; --ink:#f0ebe4; --muted:#8b8178;
-    --accent:#e08b3e; --accent-dim:#7a4d22; --good:#4fb477; --warn:#d9a441; --bad:#e0604f;
-    --r:12px;
+    --bg:#120d0a; --panel:#241a14; --raised:#3a2a20; --line:#3a2a20; --ink:#fbeedd; --muted:#b59f92;
+    --accent:#d0a07c; --fill:#785441; --ring:#9a6a48; --track:#33251c; --dot:#e0b05c;
+    --good:#8fbf8a; --warn:#e0b05c; --bad:#ee7d6c;
+    --head:BG,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
   }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html, body { background:var(--bg); }
-  body { margin:0; color:var(--ink); font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
-  .wrap { max-width:640px; margin:0 auto; padding:14px 16px 72px; }
+  body { margin:0; color:var(--ink); font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width:430px; margin:0 auto;
+    padding:calc(env(safe-area-inset-top) + 18px) calc(env(safe-area-inset-right) + 20px)
+            calc(env(safe-area-inset-bottom) + 104px) calc(env(safe-area-inset-left) + 20px); }
   .num { font-variant-numeric:tabular-nums; }
+  h1, h2, h3, .btn, .vbtn, .pill, .big { font-family:var(--head); }
+  h1 { margin:0; font-size:32px; font-weight:800; letter-spacing:-.02em; line-height:1.15; }
   button, input, select { font:inherit; color:inherit; }
-  button { cursor:pointer; border:0; background:transparent; border-radius:10px; }
-  input, select { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:10px;
-    background:#0b0a09; color:var(--ink); font-size:15px; }
-  input:focus, select:focus { outline:none; border-color:var(--accent-dim); }
-  input::placeholder { color:#5d554e; }
+  button { cursor:pointer; border:0; background:transparent; border-radius:14px; min-height:44px; min-width:44px; }
+  input, select { width:100%; min-height:44px; padding:10px 12px; border:1px solid var(--line); border-radius:12px;
+    background:var(--bg); color:var(--ink); font-size:16px; }
+  input[type=checkbox] { min-height:0; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  input::placeholder { color:#998478; }
   a { color:var(--accent); }
 
-  /* top bar */
-  .top { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:4px 0 14px; }
-  .brand { font-size:15px; font-weight:700; letter-spacing:.02em; }
-  .brand span { color:var(--muted); font-weight:500; }
-  .topbtn { color:var(--muted); padding:7px 11px; border:1px solid var(--line); font-size:13px; font-weight:600; }
-  .topbtn:hover { color:var(--ink); border-color:var(--accent-dim); }
+  /* headings and the bottom tab bar */
+  .head { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:44px; margin-bottom:10px; }
+  .topbtn { padding:8px 15px; border-radius:99px; background:var(--panel); color:var(--accent); font-weight:600; }
+  nav { position:fixed; z-index:50; left:max(16px, calc(50% - 199px)); right:max(16px, calc(50% - 199px));
+    bottom:calc(env(safe-area-inset-bottom) + 12px); height:58px; border-radius:29px; background:#2e2119;
+    display:flex; align-items:center; justify-content:space-around; box-shadow:0 -14px 30px 14px var(--bg); }
+  nav button { min-width:64px; color:var(--muted); font-weight:600; font-size:14px; }
+  nav button[aria-current="page"] { color:var(--accent); }
+
+  /* the ring: one shot, thicker where the pressure was higher */
+  .ringbox { position:relative; display:grid; place-items:center; margin:6px 0 4px; }
+  .ringbox > svg { width:min(320px, 100%, 46vh); height:auto; overflow:visible; }
+  .mid { position:absolute; text-align:center; display:flex; flex-direction:column; gap:2px;
+    color:#d9c6b6; max-width:62%; }
+  .big { font-size:60px; line-height:1; font-weight:800; color:var(--ink); }
+  .big small { font-size:26px; }
 
   /* machine status strip */
-  .status { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:2px 0 14px; }
+  .status { display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-height:44px; }
   .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); flex:none; }
-  .dot.on { background:var(--good); } .dot.hot { background:var(--accent); } .dot.off { background:#453f3a; }
-  .status .lbl { color:var(--muted); font-size:13px; }
-  .status .temp { font-size:15px; font-weight:700; }
-  .pill { margin-inline-start:auto; padding:7px 14px; border:1px solid var(--accent-dim);
-    color:var(--accent); font-size:13px; font-weight:700; }
+  .dot.on { background:var(--good); } .dot.hot { background:var(--dot); } .dot.off { background:#5a473b; }
+  .status .lbl { color:var(--muted); font-size:14px; }
+  .status .temp { font-size:16px; font-weight:700; }
+  .pill { padding:8px 15px; border-radius:99px; background:var(--panel); color:var(--accent); font-weight:600; }
+  .status .pill { margin-inline-start:auto; }
   .pill:disabled { opacity:.45; cursor:default; }
 
   /* active coffee line */
@@ -87,23 +108,23 @@ _PAGE = """<!doctype html>
   .bean button { color:var(--accent); font-size:13px; padding:2px 4px; }
 
   /* the hero readout */
-  .hero { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; padding:22px 0 8px;
-    border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
+  .hero { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; padding:18px 8px;
+    background:var(--panel); border-radius:18px; }
   .hero .cell { text-align:center; }
   .hero .v { font-size:34px; font-weight:700; letter-spacing:-.02em; line-height:1.1; }
   .hero .u { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.09em; margin-top:3px; }
   .hero.live .v { color:var(--accent); }
   .heroNote { text-align:center; color:var(--muted); font-size:12px; padding:8px 0 0; }
 
-  /* sections */
-  h2.sec { font-size:11px; text-transform:uppercase; letter-spacing:.1em; color:var(--muted);
-    font-weight:700; margin:26px 0 10px; }
-  .panel { background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:14px; }
+  /* sections and cards */
+  h2.sec { font-size:18px; margin:22px 2px 10px; }
+  .panel, .card { background:var(--panel); border-radius:18px; padding:14px 16px; }
+  .card { margin-bottom:10px; }
 
   /* push overrides */
   .ovr { display:flex; gap:8px; margin:10px 0 4px; }
   .ovrf { flex:1; }
-  .ovrf label { display:block; color:var(--muted); font-size:11px; text-transform:uppercase;
+  .ovrf label { display:block; color:var(--muted); font-size:12px; text-transform:uppercase;
     letter-spacing:.07em; margin-bottom:4px; }
   .ovrf input { width:100%; }
   .ovrf .was { display:block; color:var(--muted); font-size:11px; margin-top:3px; min-height:14px; }
@@ -112,8 +133,8 @@ _PAGE = """<!doctype html>
   .ovrRemember input { width:auto; margin-inline-end:6px; }
 
   /* profile comparison */
-  .simcard { background:var(--panel); border:1px solid var(--line); border-radius:var(--r);
-    padding:12px 13px; margin-bottom:10px; }
+  .simcard { background:var(--panel); border:1px solid transparent; border-radius:18px;
+    padding:14px; margin-bottom:10px; }
   .simcard.out { opacity:.55; }
   .simcard .hd { display:flex; justify-content:space-between; align-items:baseline; gap:10px; }
   .simcard .nm { font-size:14px; font-weight:600; }
@@ -159,8 +180,8 @@ _PAGE = """<!doctype html>
 
   /* rating */
   .vrow { display:flex; gap:8px; margin-bottom:10px; }
-  .vbtn { flex:1; min-height:44px; border:1px solid var(--line); font-weight:600; }
-  .vbtn[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); background:rgba(224,139,62,.1); }
+  .vbtn { flex:1; min-height:48px; background:var(--raised); font-weight:700; }
+  .vbtn[aria-pressed="true"] { background:var(--fill); box-shadow:inset 0 0 0 2px var(--accent); }
   .vbtn:disabled { opacity:.45; cursor:default; }
   .grindrow { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   .grindrow input.grind { width:130px; }
@@ -168,9 +189,8 @@ _PAGE = """<!doctype html>
   .more { margin-top:4px; }
   .more summary { line-height:44px; cursor:pointer; color:var(--muted); font-weight:600; font-size:13px; }
   .stars { display:flex; gap:7px; }
-  .star { width:38px; height:38px; border:1px solid var(--line); color:var(--muted);
-    font-size:14px; font-weight:700; }
-  .star.on { border-color:var(--accent); color:var(--accent); background:rgba(224,139,62,.1); }
+  .star { width:44px; height:44px; background:var(--raised); color:var(--muted); font-weight:700; }
+  .star.on { background:var(--fill); color:var(--ink); }
   .actrow { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
   .rrow { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
   .rrow input.notes { flex:1; min-width:150px; }
@@ -178,9 +198,8 @@ _PAGE = """<!doctype html>
   .profrow { display:flex; gap:8px; align-items:center; margin-top:10px; }
   .profrow select { flex:1; min-width:0; }
   .profrow .lbl { color:var(--muted); font-size:12px; white-space:nowrap; }
-  .btn { padding:10px 16px; border:1px solid var(--line); color:var(--ink); font-size:14px; font-weight:600; }
-  .btn:hover { border-color:var(--accent-dim); }
-  .btn.primary { background:var(--accent); color:#17120c; border-color:var(--accent); }
+  .btn { padding:11px 18px; border-radius:16px; background:var(--raised); color:var(--ink); font-weight:700; }
+  .btn.primary { background:var(--fill); }
   .btn.primary:disabled { opacity:.45; cursor:default; }
 
   /* verdict */
@@ -193,8 +212,7 @@ _PAGE = """<!doctype html>
 
   /* shot rows */
   .row1 { display:flex; align-items:center; gap:10px; width:100%; padding:11px 2px;
-    border-bottom:1px solid var(--line); text-align:start; }
-  .row1:hover { background:rgba(255,255,255,.02); }
+    border-bottom:1px solid var(--line); border-radius:0; text-align:start; }
   .row1 .t { color:var(--muted); font-size:12.5px; width:44px; flex:none; }
   .row1 .n { font-size:13.5px; font-weight:600; width:104px; flex:none; }
   .row1 .st { color:var(--accent); font-size:12px; letter-spacing:.06em; width:56px; flex:none; }
@@ -220,18 +238,17 @@ _PAGE = """<!doctype html>
   .banner.bad { border-color:var(--bad); color:var(--bad); }
   .banner.warn { border-color:var(--warn); color:var(--warn); }
 
-  .bigbtn { display:block; width:100%; margin-top:30px; padding:15px; border:1px dashed var(--line);
-    color:var(--muted); font-size:14px; font-weight:600; }
-  .bigbtn:hover { color:var(--accent); border-color:var(--accent-dim); }
+  .bigbtn { display:block; width:100%; margin-top:10px; padding:15px; background:var(--panel);
+    border-radius:16px; font-weight:700; font-family:var(--head); }
 
   /* coffee form */
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
   .f { margin-bottom:12px; }
   .f label { display:block; font-size:12px; font-weight:600; color:var(--muted); margin-bottom:5px; }
   .tabs { display:flex; gap:6px; margin:0 0 14px; border-bottom:1px solid var(--line); }
-  .tab { background:none; border:0; border-bottom:2px solid transparent; color:var(--muted);
+  .tab { background:none; border:0; border-radius:0; border-bottom:2px solid transparent; color:var(--muted);
          font:inherit; font-size:13px; font-weight:600; padding:7px 10px; cursor:pointer; }
-  .tab.on { color:var(--fg); border-bottom-color:var(--accent); }
+  .tab.on { color:var(--ink); border-bottom-color:var(--accent); }
   .ph { display:grid; grid-template-columns:82px 1fr; gap:4px 10px; padding:9px 0;
         border-bottom:1px solid var(--line); font-size:13px; }
   .ph b { font-weight:600; }
@@ -245,7 +262,7 @@ _PAGE = """<!doctype html>
   @keyframes flash { from { border-color:var(--accent); } to { border-color:var(--line); } }
   .filled { animation:flash 1.2s ease-out; }
   .chips { display:flex; gap:7px; flex-wrap:wrap; margin:12px 0; }
-  .chip { background:#0b0a09; border:1px solid var(--line); border-radius:999px; padding:5px 12px; font-size:13px; }
+  .chip { background:var(--bg); border:1px solid var(--line); border-radius:999px; padding:5px 12px; font-size:13px; }
   .alt { border-top:1px solid var(--line); padding-top:11px; margin-top:11px; }
   .alt b { display:block; font-size:14px; }
   .alt .why { color:var(--muted); font-size:13px; }
@@ -255,7 +272,7 @@ _PAGE = """<!doctype html>
   #machine.on { display:block; }
   #machine iframe { width:100%; height:100%; border:0; display:block; }
   #machineBack { position:fixed; top:calc(env(safe-area-inset-top) + 10px); inset-inline-start:10px;
-    z-index:61; background:rgba(14,13,12,.92); border:1px solid var(--line); color:var(--ink);
+    z-index:61; background:rgba(18,13,10,.92); border:1px solid var(--line); color:var(--ink);
     padding:8px 14px; font-size:13px; font-weight:600; backdrop-filter:blur(6px); }
   #machineOff { padding:24px; }
 
@@ -263,25 +280,22 @@ _PAGE = """<!doctype html>
   .sheet { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:70; display:none;
     align-items:flex-end; justify-content:center; }
   .sheet.on { display:flex; }
-  .sheet > div { background:var(--panel); border:1px solid var(--line); border-radius:16px 16px 0 0;
-    padding:20px; width:100%; max-width:640px; max-height:88vh; overflow:auto; }
-  @media (min-width:700px) { .sheet { align-items:center; } .sheet > div { border-radius:16px; } }
+  .sheet > div { background:var(--panel); border-radius:22px 22px 0 0;
+    padding:20px 20px calc(env(safe-area-inset-bottom) + 20px); width:100%; max-width:430px;
+    max-height:88vh; overflow:auto; }
   .sheet h3 { margin:0 0 4px; font-size:17px; }
-  pre { background:#0b0a09; border:1px solid var(--line); border-radius:10px; padding:11px;
+  pre { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:11px;
     overflow:auto; font-size:11.5px; max-height:230px; margin:10px 0; }
+  @media (prefers-reduced-motion:reduce) {
+    * { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
+  }
 </style>
 </head>
 <body>
 
-<!-- ─────────── SHOT (home) ─────────── -->
+<!-- ─────────── TODAY ─────────── -->
 <div class="wrap" id="v-shot">
-  <div class="top">
-    <div class="brand">gaggiuino <span>advisor</span></div>
-    <div style="display:flex; gap:8px">
-      <button class="topbtn" id="settingsBtn" title="Settings">⚙</button>
-      <button class="topbtn" id="machineBtn">machine</button>
-    </div>
-  </div>
+  <div class="head"><h1 id="todayTitle">Today's shot</h1></div>
 
   <div class="status">
     <span class="dot off" id="dot"></span>
@@ -306,24 +320,22 @@ _PAGE = """<!doctype html>
 
   <div id="lastShot"></div>
 
-  <h2 class="sec">Earlier</h2>
-  <div id="shotList"><div class="muted">No shots recorded yet.</div></div>
+</div>
 
-  <button class="bigbtn" id="toCoffee">Switching coffee? Get a profile →</button>
-  <button class="bigbtn" id="toSim" style="margin-top:8px">Compare every profile for a bean →</button>
+<!-- ─────────── SHOTS ─────────── -->
+<div class="wrap" id="v-shots" style="display:none">
+  <div class="head"><h1>Shots</h1></div>
+  <div id="shotList"><div class="muted">No shots recorded yet.</div></div>
 </div>
 
 <!-- ─────────── COFFEE (recommender) ─────────── -->
 <div class="wrap" id="v-sim" style="display:none">
-  <div class="top">
-    <button class="topbtn" id="backFromSim">← back</button>
-    <div class="brand">compare profiles</div>
-    <span></span>
-  </div>
-  <div class="f"><label>Which bean?</label>
+  <div class="head"><button class="topbtn" id="backFromSim">‹ Coffees</button></div>
+  <h1 style="margin-bottom:14px">Compare</h1>
+  <div class="f"><label for="simSel">Which bean?</label>
     <select id="simSel"><option value="">— pick a saved coffee —</option></select>
   </div>
-  <div class="f" id="simRefWrap" style="display:none"><label>Compared against</label>
+  <div class="f" id="simRefWrap" style="display:none"><label for="simRef">Compared against</label>
     <select id="simRef"></select>
   </div>
   <div class="muted" style="font-size:11px; line-height:1.5; margin:8px 0 14px">
@@ -336,22 +348,22 @@ _PAGE = """<!doctype html>
 </div>
 
 <div class="wrap" id="v-coffee" style="display:none">
-  <div class="top">
-    <button class="topbtn" id="backFromCoffee">← back</button>
-    <div class="brand">new coffee</div>
-    <button class="topbtn" id="scanBtn">📷 scan</button>
+  <div class="head">
+    <h1>Coffees</h1>
+    <button class="topbtn" id="scanBtn">Scan a bag</button>
   </div>
+  <button class="bigbtn" id="toSim" style="margin:0 0 14px">Compare every profile for a bean →</button>
   <input id="scanFile" type="file" accept="image/*" capture="environment" hidden>
   <div class="muted" id="scanStatus" style="margin-bottom:12px"></div>
 
   <div class="f">
-    <label>Reuse a saved coffee</label>
+    <label for="savedSel">Reuse a saved coffee</label>
     <select id="savedSel"><option value="">— none —</option></select>
   </div>
 
   <form id="form">
     <div class="f">
-      <label>Roast level *</label>
+      <label for="roastLevel">Roast level *</label>
       <select id="roastLevel" required>
         <option value="">Choose…</option>
         <option value="light">light</option>
@@ -362,17 +374,17 @@ _PAGE = """<!doctype html>
       </select>
     </div>
     <div class="grid2">
-      <div class="f"><label>Process</label>
+      <div class="f"><label for="process">Process</label>
         <select id="process"><option value="">—</option><option>washed</option><option>natural</option>
         <option>honey</option><option>anaerobic</option><option>other</option></select></div>
-      <div class="f"><label>Roast date (DD-MM)</label><input id="roastDate" dir="auto" placeholder="13-08" autocomplete="off"></div>
-      <div class="f"><label>Name</label><input id="name" dir="auto" autocomplete="off"></div>
-      <div class="f"><label>Roaster</label><input id="roaster" dir="auto" autocomplete="off"></div>
-      <div class="f"><label>Origin</label><input id="area" dir="auto" placeholder="Yirgacheffe, Ethiopia" autocomplete="off"></div>
-      <div class="f"><label>Variety</label><input id="variety" dir="auto" placeholder="Geisha" autocomplete="off"></div>
-      <div class="f"><label>Altitude (m)</label><input id="altitude" dir="auto" placeholder="1800 or 1500-1800" autocomplete="off"></div>
-      <div class="f"><label>Tasting notes</label><input id="notes" dir="auto" placeholder="floral, honey, lemon" autocomplete="off"></div>
-      <div class="f"><label>Robusta %</label><input id="robusta" dir="auto" placeholder="0" autocomplete="off"></div>
+      <div class="f"><label for="roastDate">Roast date (DD-MM)</label><input id="roastDate" dir="auto" placeholder="13-08" autocomplete="off"></div>
+      <div class="f"><label for="name">Name</label><input id="name" dir="auto" autocomplete="off"></div>
+      <div class="f"><label for="roaster">Roaster</label><input id="roaster" dir="auto" autocomplete="off"></div>
+      <div class="f"><label for="area">Origin</label><input id="area" dir="auto" placeholder="Yirgacheffe, Ethiopia" autocomplete="off"></div>
+      <div class="f"><label for="variety">Variety</label><input id="variety" dir="auto" placeholder="Geisha" autocomplete="off"></div>
+      <div class="f"><label for="altitude">Altitude (m)</label><input id="altitude" dir="auto" placeholder="1800 or 1500-1800" autocomplete="off"></div>
+      <div class="f"><label for="notes">Tasting notes</label><input id="notes" dir="auto" placeholder="floral, honey, lemon" autocomplete="off"></div>
+      <div class="f"><label for="robusta">Robusta %</label><input id="robusta" dir="auto" placeholder="0" autocomplete="off"></div>
       <div class="f chk"><label><input type="checkbox" id="isBlend"> It's a blend</label></div>
     </div>
     <div class="err" id="formErr" style="margin-bottom:10px"></div>
@@ -384,22 +396,17 @@ _PAGE = """<!doctype html>
   <h2 class="sec">Saved coffees</h2>
   <div id="managePanel"></div>
 
+</div>
+
+<!-- ─────────── MACHINE ─────────── -->
+<div class="wrap" id="v-machine" style="display:none">
+  <div class="head"><h1>Machine</h1></div>
+  <button class="bigbtn" id="machineBtn" style="margin:0 0 10px">Open the machine's screen</button>
   <h2 class="sec">On the machine</h2>
   <div id="machinePanel" class="muted">—</div>
-</div>
-
-<!-- ─────────── MACHINE (full screen) ─────────── -->
-<div id="machine">
-  <button id="machineBack">← back</button>
-  <iframe id="machineFrame" title="Gaggiuino"></iframe>
-  <div id="machineOff" style="display:none"></div>
-</div>
-
-<!-- ─────────── sheets ─────────── -->
-<div class="sheet" id="settingsSheet"><div>
-  <h3>Settings</h3>
-  <div class="muted" style="margin-bottom:14px">Set once; everything else lives on the main screen.</div>
-  <div class="f"><label>Machine address</label>
+  <h2 class="sec">Settings</h2>
+  <div class="card">
+  <div class="f"><label for="machineHost">Machine address</label>
     <div style="display:flex; gap:8px">
       <input id="machineHost" dir="ltr" placeholder="gaggiuino.local">
       <button class="btn" id="machineHostBtn">Save</button>
@@ -413,9 +420,9 @@ _PAGE = """<!doctype html>
       specific bean beats these.
     </div>
     <div class="ovr">
-      <div class="ovrf"><label>Temperature °C</label>
+      <div class="ovrf"><label for="prefTemp">Temperature °C</label>
         <input id="prefTemp" type="number" step="0.5" inputmode="decimal"></div>
-      <div class="ovrf"><label>Ratio</label>
+      <div class="ovrf"><label for="prefRatio">Ratio</label>
         <input id="prefRatio" type="number" step="0.05" inputmode="decimal"></div>
     </div>
     <div id="prefSummary" class="muted" style="font-size:11px; margin-top:6px"></div>
@@ -431,13 +438,28 @@ _PAGE = """<!doctype html>
       <button class="btn" id="calibRefresh">Recompute</button>
     </div>
   </div>
-  <button class="btn" id="settingsClose" style="width:100%; margin-top:8px">Close</button>
-</div></div>
+  </div>
+</div>
 
+<nav aria-label="Sections">
+  <button data-tab="shot">Today</button>
+  <button data-tab="shots">Shots</button>
+  <button data-tab="coffee">Coffees</button>
+  <button data-tab="machine">Machine</button>
+</nav>
+
+<!-- ─────────── the machine's own screen (full screen) ─────────── -->
+<div id="machine">
+  <button id="machineBack">← back</button>
+  <iframe id="machineFrame" title="Gaggiuino"></iframe>
+  <div id="machineOff" style="display:none"></div>
+</div>
+
+<!-- ─────────── sheets ─────────── -->
 <div class="sheet" id="beanSheet"><div>
   <h3>Which coffee are you brewing?</h3>
   <div class="muted" style="margin-bottom:14px">Shots get filed against this.</div>
-  <select id="activeSel"><option value="">— none —</option></select>
+  <select id="activeSel" aria-label="Coffee"><option value="">— none —</option></select>
   <div style="display:flex; gap:8px; margin-top:14px">
     <button class="btn primary" id="activeSetBtn" style="flex:1">Set</button>
     <button class="btn" id="beanClose">Cancel</button>
@@ -447,13 +469,13 @@ _PAGE = """<!doctype html>
 <div class="sheet" id="pushSheet"><div>
   <h3>Push to the machine?</h3>
   <div class="ovr">
-    <div class="ovrf"><label>Temperature °C</label>
+    <div class="ovrf"><label for="ovrTemp">Temperature °C</label>
       <input id="ovrTemp" type="number" step="0.5" inputmode="decimal">
       <span class="was" id="wasTemp"></span></div>
-    <div class="ovrf"><label>Dose g</label>
+    <div class="ovrf"><label for="ovrDose">Dose g</label>
       <input id="ovrDose" type="number" step="0.1" inputmode="decimal">
       <span class="was" id="wasDose"></span></div>
-    <div class="ovrf"><label>Yield g</label>
+    <div class="ovrf"><label for="ovrYield">Yield g</label>
       <input id="ovrYield" type="number" step="0.5" inputmode="decimal">
       <span class="was" id="wasYield"></span></div>
   </div>
@@ -478,12 +500,16 @@ let savedCoffees = [], lastRec = null, lastSavedId = null,
     machineHost = null, frameLoaded = false, expanded = null, latestShot = null;
 
 // ── views ───────────────────────────────────────────────────────────────
+const VIEWS = ["shot", "shots", "coffee", "sim", "machine"];
 function showView(v) {
-  $("v-shot").style.display   = (v === "shot")   ? "" : "none";
-  $("v-coffee").style.display = (v === "coffee") ? "" : "none";
-  $("v-sim").style.display    = (v === "sim")    ? "" : "none";
-  $("machine").classList.toggle("on", v === "machine");
-  if (v === "machine") loadFrame();
+  for (const n of VIEWS) $("v-" + n).style.display = n === v ? "" : "none";
+  const tab = v === "sim" ? "coffee" : v;
+  document.querySelectorAll("nav button").forEach(b => {
+    if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  document.body.dataset.view = v;
+  if (v === "machine") { loadPrefs(); loadCalibration(); loadMachineProfiles(); }
+  window.scrollTo(0, 0);
   try { localStorage.setItem("gpa-view", v); } catch (e) {}
 }
 function loadFrame() {
@@ -491,21 +517,65 @@ function loadFrame() {
   frameLoaded = true;
   $("machineFrame").src = `http://${machineHost}/`;
 }
-$("machineBtn").onclick    = () => showView("machine");
-$("machineBack").onclick   = () => showView("shot");
-$("toCoffee").onclick      = () => { showView("coffee"); window.scrollTo(0,0); };
-$("backFromCoffee").onclick= () => { showView("shot"); window.scrollTo(0,0); };
-$("toSim").onclick         = () => { showView("sim"); window.scrollTo(0,0); fillSimPicker(); };
-$("backFromSim").onclick   = () => { showView("shot"); window.scrollTo(0,0); };
 
-const sheet = (id, on) => $(id).classList.toggle("on", on);
-$("settingsBtn").onclick   = () => { sheet("settingsSheet", true); loadPrefs(); loadCalibration(); };
-$("settingsClose").onclick = () => sheet("settingsSheet", false);
+// Sheets and the machine's screen sit on top of a tab. Opening one adds a
+// history entry, so the phone's back button closes it instead of leaving.
+function sheet(id, on) {
+  const el = $(id);
+  if (el.classList.contains("on") === on) return;
+  el.classList.toggle("on", on);
+  if (on) history.pushState({layer: id}, "");
+  else if (history.state && history.state.layer === id) history.back();
+}
+window.onpopstate = () =>
+  document.querySelectorAll(".sheet.on, #machine.on").forEach(x => x.classList.remove("on"));
+
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => showView(b.dataset.tab));
+$("machineBtn").onclick    = () => { sheet("machine", true); loadFrame(); refresh(); };
+$("machineBack").onclick   = () => sheet("machine", false);
+$("toSim").onclick         = () => { showView("sim"); fillSimPicker(); };
+$("backFromSim").onclick   = () => showView("coffee");
 $("changeBean").onclick    = () => sheet("beanSheet", true);
 $("beanClose").onclick     = () => sheet("beanSheet", false);
 $("modalCancel").onclick   = () => sheet("pushSheet", false);
 document.querySelectorAll(".sheet").forEach(s =>
-  s.addEventListener("click", e => { if (e.target === s) s.classList.remove("on"); }));
+  s.addEventListener("click", e => { if (e.target === s) sheet(s.id, false); }));
+
+// ── the ring ────────────────────────────────────────────────────────────
+// A shot drawn clockwise from the top with a small gap. It is thicker where the
+// pressure was higher, 0 to 10 bar. With no readings it is a thin circle.
+function ring(points, size, opts) {
+  const o = opts || {}, small = size < 100;
+  const R = size * (small ? .385 : .35);
+  const wmin = size * (small ? .029 : .022), wmax = size * (small ? .125 : .084);
+  const frac = o.frac == null ? 1 : Math.min(1, Math.max(0, o.frac));
+  const p = (points || []).map(v => Math.min(10, Math.max(0, +v || 0)));
+  const n = small ? 70 : 160, m = p.length;
+  const raw = Array.from({length: n + 1}, (_, i) => m ? p[Math.min(m - 1, Math.floor(i / n * m))] : 0);
+  const out = [], inn = [];
+  for (let i = 0; i <= n; i++) {
+    const near = raw.slice(Math.max(0, i - 4), i + 5);
+    const w = wmin + (wmax - wmin) * near.reduce((a, b) => a + b, 0) / near.length / 10;
+    const a = (8 + 344 * frac * i / n - 90) * Math.PI / 180;
+    out.push([(R + w / 2) * Math.cos(a), (R + w / 2) * Math.sin(a)]);
+    inn.push([(R - w / 2) * Math.cos(a), (R - w / 2) * Math.sin(a)]);
+  }
+  const xy = q => `${q[0].toFixed(1)} ${q[1].toFixed(1)}`;
+  let body = o.track ? `<circle r="${R}" fill="none" stroke="var(--track)" stroke-width="${size * .025}"/>` : "";
+  if (frac > 0.005) {
+    body += `<path d="M${out.concat(inn.slice().reverse()).map(xy).join(" L")}Z" fill="var(--ring)"/>`;
+    for (const i of [0, n]) {
+      const [a, b] = [out[i], inn[i]];
+      body += `<circle cx="${((a[0] + b[0]) / 2).toFixed(1)}" cy="${((a[1] + b[1]) / 2).toFixed(1)}"
+        r="${(Math.hypot(a[0] - b[0], a[1] - b[1]) / 2).toFixed(1)}" fill="var(--ring)"/>`;
+    }
+  }
+  if (o.dots)
+    body += [[62, -138, 7], [98, -118, 5], [126, -88, 7.5], [144, -50, 5.5]].map(([x, y, r]) =>
+      `<circle cx="${x * size / 320}" cy="${y * size / 320}" r="${r * size / 320}" fill="var(--dot)"/>`).join("");
+  return `<svg width="${size}" height="${size}" viewBox="${-size / 2} ${-size / 2} ${size} ${size}"
+    aria-hidden="true">${body}</svg>`;
+}
 
 // ── compare every profile against one bean ──────────────────────────────
 // The curves are what each profile *commands*. Nothing here predicts the shot —
@@ -1261,14 +1331,14 @@ function rateBlock(s) {
       <div class="stars">${[1,2,3,4,5].map(n =>
         `<button class="star${rating === n ? " on" : ""}" data-ts="${ts}" data-rate="${n}">${n}</button>`).join("")}</div>
       <div class="rrow">
-        <input class="notes" data-ts="${ts}" dir="auto" placeholder="sour? bitter? thin?" value="${esc(d.notes ?? s.notes ?? "")}">
-        <input class="yield num" data-ts="${ts}" dir="ltr" inputmode="decimal"
+        <input class="notes" aria-label="Taste note" data-ts="${ts}" dir="auto" placeholder="sour? bitter? thin?" value="${esc(d.notes ?? s.notes ?? "")}">
+        <input class="yield num" aria-label="Yield in grams" data-ts="${ts}" dir="ltr" inputmode="decimal"
                placeholder="${s.finalWeightGrams ? "yield g" : "yield g — type it"}"
                value="${esc(d.yield ?? s.yieldGrams ?? "")}">
       </div>
       <div class="profrow">
         <span class="lbl">on profile</span>
-        <select class="prof" data-ts="${ts}" dir="auto">${profileOptions(d.prof ?? s.profileName)}</select>
+        <select class="prof" aria-label="Profile it ran on" data-ts="${ts}" dir="auto">${profileOptions(d.prof ?? s.profileName)}</select>
       </div>
       <div class="rrow">
         <button class="btn primary rsave" data-ts="${ts}">Save &amp; update</button>
@@ -1771,6 +1841,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == "/font.woff2":
+            self._send_font()
         elif self.path == "/api/coffees":
             self._send_json({"coffees": store.list_coffees(self.data_dir)})
         elif self.path.partition("?")[0] == "/api/shots":
@@ -1787,6 +1859,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(self._prefs_payload())
         else:
             self.send_error(404)
+
+    def _send_font(self):
+        body = _FONT.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "font/woff2")
+        self.send_header("Cache-Control", "max-age=604800")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self):
         if self._refused():

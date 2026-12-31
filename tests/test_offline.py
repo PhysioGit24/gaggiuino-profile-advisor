@@ -81,7 +81,7 @@ def test_page_has_every_control_its_javascript_binds_to():
 
     # The daily loop's controls specifically.
     for required in ("powerBtn", "shotList", "lastShot", "hero", "machineFrame",
-                     "settingsSheet", "beanSheet", "pushSheet", "form", "result"):
+                     "v-machine", "beanSheet", "pushSheet", "form", "result"):
         assert required in ids_in_markup, f"missing control: {required}"
 
     # The shot-feedback row: rating, notes, grind, a yield you can type, and the
@@ -112,6 +112,19 @@ def test_page_has_every_control_its_javascript_binds_to():
         assert gone not in page, f"leftover after dropping Hebrew: {gone}"
     # ...but coffee names can still be Hebrew, so dir="auto" must survive.
     assert 'dir="auto"' in page
+
+
+def test_the_page_has_four_tabs_and_serves_its_own_font():
+    from advisor import web
+
+    page = web._PAGE
+    for tab in ("shot", "shots", "coffee", "machine"):
+        assert f'data-tab="{tab}"' in page and f'id="v-{tab}"' in page
+    assert "function ring(" in page and "prefers-reduced-motion" in page
+    assert "url(/font.woff2)" in page and "onpopstate" in page
+    assert web._FONT.read_bytes()[:4] == b"wOF2"
+    assert (web._FONT.parent / "OFL.txt").exists()
+    assert 'advisor = ["assets/*"]' in (ROOT / "pyproject.toml").read_text()
 
 
 def test_nothing_writes_to_the_machine_outside_push_profile():
