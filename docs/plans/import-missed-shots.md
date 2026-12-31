@@ -35,11 +35,11 @@ guessing the bean, new dependencies, new page layout.
 
 ### 1. Read the card gently
 Files: `src/advisor/card.py`, `tests/test_integration.py`
-- [ ] `git cherry-pick aafcd38` (an unreadable card gets a clear error, not "no saved shots").
-- [ ] `READ_PAUSE_S = 1.0`. Every shot read uses a new connection (`Connection: close`) and waits
+- [x] `git cherry-pick aafcd38` (an unreadable card gets a clear error, not "no saved shots").
+- [x] `READ_PAUSE_S = 1.0`. Every shot read uses a new connection (`Connection: close`) and waits
       this long after the previous read. `scan` (and so `import-shots`) uses it. Tests set it to 0.
-- [ ] Move the status rule in `scan` ("undated" / "short" / "new") into `_status(raw, shot) -> str`.
-- [ ] Update the module docstring to what was seen above.
+- [x] Move the status rule in `scan` ("undated" / "short" / "new") into `_status(raw, shot) -> str`.
+- [x] Update the module docstring to what was seen above.
 - Tests: the existing card tests pass; the mock sees one request at a time with `Connection: close`.
 
 ### 2. One automatic check

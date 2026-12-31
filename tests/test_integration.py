@@ -19,7 +19,9 @@ import httpx  # noqa: E402
 import mock_gaggiuino  # noqa: E402
 from datetime import timedelta  # noqa: E402
 
-from advisor import capture, clock, machine, shots, sync  # noqa: E402
+from advisor import capture, card, clock, machine, shots, sync  # noqa: E402
+
+card.READ_PAUSE_S = 0  # the pause is for the real card
 
 ROOT = HERE.parent
 BLOOMING_RAW = ROOT / "data" / "profiles" / "_raw" / "community" / "Blooming_espresso.json"
@@ -681,6 +683,21 @@ def test_firmware_without_shot_history_is_reported_not_guessed_at():
     except card.CardError:
         return
     raise AssertionError("an unknown format was accepted")
+
+
+def test_card_shots_are_read_one_at_a_time_on_new_connections():
+    httpd, host = mock_gaggiuino.start_in_thread()
+    now = clock.now()
+    httpd.state.card = {i: _card_shot(i, now) for i in (1, 2, 3)}
+    card.READ_PAUSE_S = 0.1
+    try:
+        began = time.monotonic()
+        card.scan(host, pathlib.Path(tempfile.mkdtemp()))
+        assert time.monotonic() - began >= 0.3, "no pause between shot reads"
+    finally:
+        card.READ_PAUSE_S = 0
+    assert len(httpd.state.requests) == 4
+    assert all(m == "GET" and c == "close" for m, _, c in httpd.state.requests), httpd.state.requests
 
 
 def test_another_website_cannot_give_the_app_commands():
