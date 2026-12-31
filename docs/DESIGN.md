@@ -22,7 +22,7 @@ flowchart LR
     end
     Machine[Gaggiuino<br/>REST API]
     GitHub[(GitHub<br/>community profiles)]
-    Vision[Vision API<br/>Anthropic / OpenAI]
+    Vision[Vision API<br/>Gemini / Anthropic / OpenAI]
 
     User --> CLI
     User --> Browser --> Web
@@ -237,8 +237,9 @@ sequenceDiagram
 
 Browser downscales to ≤1600 px JPEG (cost + latency) → `POST /api/extract` →
 `vision.py` builds a strict JSON-only prompt → provider → tolerant JSON extraction →
-normalization (canonical process/roast level, units stripped) → fields fill the form
-for **user review**. Never auto-recommends.
+normalization (canonical process/roast level, units stripped) → one card per bag for
+**user review**. Several photos are read one after another. Nothing is saved until a
+card's Save (`POST /api/coffees/save`), and the photo is not stored.
 
 ---
 
@@ -822,6 +823,27 @@ a typed "1:0" would have produced a zero-gram yield — blocked at push time by 
 bounds check, but it should never have been recommended. The parser now rejects
 non-positive ratios, which hardens every caller, since all of them ultimately
 take a ratio someone typed.
+
+**9.29 A phone-only app.** The page is used standing next to the machine, so there is
+one layout: a single column at most 430 px wide, centred on a wide screen, with four
+tabs (Today, Shots, Coffees, Machine; settings live in Machine). No framework and no
+build step, as before. This replaces the layout and palette described in §9.12 and the
+third tab in §9.11; their reasoning about the shot-first loop, redraws and framing the
+machine's own screen still holds.
+
+- **Colour.** RAL 8007 (`#785441`, a screen approximation) fills buttons. The ring uses
+  a lighter tint, `#9a6a48`, because 8007 is 2.9:1 on the background and hard to see.
+- **The ring.** One shot, thicker where the pressure was higher, drawn by one function
+  at every size. With no weight or pressure it is thin, not an error.
+- **Font.** Bricolage Grotesque (OFL), subset to Latin and served by the app, so it
+  works offline. Hebrew falls back to the system font.
+- **Gemini for bags**, because it has a free key. Only what is printed on the bag is
+  filled in. Looking the coffee up on the web is out: Google Search needs a billed key
+  on the current Gemini models (pricing page, checked 31 Dec 2026).
+- **Photos are read and thrown away.** Google may use what is sent with a free key to
+  improve its products, which the README says up front.
+- **Name and roaster are fixed once saved**, because shots are filed under them. To
+  rename, delete and add again.
 
 ---
 
