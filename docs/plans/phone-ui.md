@@ -57,15 +57,15 @@ a third provider in `vision.py`.
 ### 1. Shot data for the new screens
 Files: `shots.py`, `web.py`, `tests/test_offline.py`
 
-- [ ] `previous_shot` skips aborted shots: known yield under 10 g, or no yield and under
+- [x] `previous_shot` skips aborted shots: known yield under 10 g, or no yield and under
   10 s. Test: a 1.4 g / 12 s shot between two normal ones is not the one compared with;
   a 24 s shot with no weight still is.
-- [ ] `shot_summary` gains `ring`: `ring_points(shot, n=40) -> list[float]`, the pressure
+- [x] `shot_summary` gains `ring`: `ring_points(shot, n=40) -> list[float]`, the pressure
   trace averaged into `n` buckets, 1 decimal, `[]` without a trace. Test both, plus nulls.
-- [ ] `shots.page(data_dir, before: str | None, limit: int = 30) -> dict` returns
+- [x] `shots.page(data_dir, before: str | None, limit: int = 30) -> dict` returns
   `{"shots": [...], "more": bool}`, newest first, strictly older than `before`, in the
   same shape as `recent_summaries`. Compare moments, not strings.
-- [ ] `GET /api/shots?before=<timestamp>` returns it. A bad `before` gives 400. Test over
+- [x] `GET /api/shots?before=<timestamp>` returns it. A bad `before` gives 400. Test over
   HTTP, including that paging through everything lists each shot once.
 
 ### 2. Save a coffee without asking for a recommendation

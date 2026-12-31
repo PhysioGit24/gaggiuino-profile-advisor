@@ -2,11 +2,16 @@
 mechanisms. Run directly (`python tests/test_offline.py`) or under pytest.
 """
 
+import contextlib
 import json
 import pathlib
 import sys
 import tempfile
+import threading
 import time
+from http.server import ThreadingHTTPServer
+
+import httpx
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "src"))
 
@@ -1973,6 +1978,95 @@ def test_the_screen_says_these_are_directions_not_promises():
     assert "difference from the one above" in web._PAGE
     assert "grind moves the cup further" in web._PAGE
     assert 'id="simRef"' in web._PAGE, "you must be able to change what you compare against"
+
+
+
+# ── the phone screens' data ─────────────────────────────────────────────────
+
+
+@contextlib.contextmanager
+def _server(data_dir):
+    from advisor import web
+
+    handler = type("H", (web._Handler,), {"data_dir": data_dir, "machine_host": "127.0.0.1:9"})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_an_aborted_shot_is_not_the_one_compared_with():
+    def s(day, **kw):
+        return {"timestamp": f"2026-09-{day}T10:00:00", "coffeeId": "bean", **kw}
+
+    now = s(20)
+    before = lambda middle: shots.previous_shot(
+        [s(17, durationSeconds=27.0, yieldGrams=36.0), middle, now], now)["timestamp"][8:10]
+    assert before(s(18, durationSeconds=12.0, finalWeightGrams=1.4)) == "17"
+    assert before(s(18, durationSeconds=30.0, yieldGrams=9.9)) == "17"
+    assert before(s(18, durationSeconds=8.0)) == "17"
+    assert before(s(18, durationSeconds=24.0)) == "18"        # no scale, long enough
+    assert before(s(18, durationSeconds=8.0, yieldGrams=18.0)) == "18"   # the cup says it ran
+    assert before(s(18)) == "18"                              # nothing known
+
+
+def test_a_ring_is_the_pressure_trace_in_buckets():
+    ring = lambda pressure, n=40: shots.ring_points({"trace": {"pressure": pressure}}, n)
+    assert ring([1, 3, 5, 7], 2) == [2.0, 6.0]
+    assert ring([i / 10 for i in range(100)])[:2] == [0.1, 0.3] and len(ring([9.0] * 100)) == 40
+    assert ring([8.04, 9.06]) == [8.0, 9.1]                  # shorter than n: as it is
+    assert ring([None, 4, None, None, 6, 8], 3) == [4.0, 7.0]  # an empty bucket is dropped
+    assert ring([None, None]) == ring([]) == []
+    assert shots.ring_points({}) == shots.ring_points({"trace": None}) == []
+    assert shots.shot_summary({"trace": {"pressure": [2, 4]}})["ring"] == [2.0, 4.0]
+
+
+def test_paging_back_through_the_shots():
+    d = pathlib.Path(tempfile.mkdtemp())
+    stamps = ["2026-09-18T10:00:00", "2026-09-19T09:00:00+03:00", "2026-09-19T07:00:00+00:00",
+              "2026-09-19T11:00:00+03:00", "2026-09-20T10:00:00"]
+    for i, ts in enumerate(stamps):
+        shots.save_shot(d, "bean" if i % 2 else "other", {"timestamp": ts})
+    times = lambda got: [s["timestamp"] for s in got["shots"]]
+
+    # By moment: 07:00 UTC is 10:00 here, later than 09:00+03:00 though it sorts before.
+    newest_first = [stamps[4], stamps[3], stamps[2], stamps[1], stamps[0]]
+    first = shots.page(d, None, limit=2)
+    assert times(first) == newest_first[:2] and first["more"] is True
+    assert first["shots"] == shots.recent_summaries(d, limit=5)[:2]
+    assert times(shots.page(d, stamps[2])) == newest_first[3:]
+    assert shots.page(d, stamps[0]) == {"shots": [], "more": False}
+
+    with _server(d) as base:
+        seen, before = [], None
+        while True:
+            got = shots.page(d, before, limit=2)
+            over_http = httpx.get(f"{base}/api/shots", params={"before": before} if before else {})
+            assert over_http.status_code == 200, over_http.text
+            assert times(over_http.json())[:2] == times(got)
+            seen += times(got)
+            if not got["more"]:
+                break
+            before = seen[-1]
+        assert seen == newest_first
+        assert httpx.get(f"{base}/api/shots").json() == {
+            "shots": shots.page(d, None)["shots"], "more": False}
+        for bad in ("yesterday", ""):
+            r = httpx.get(f"{base}/api/shots", params={"before": bad})
+            assert r.status_code == 400 and r.json()["error"], (bad, r.text)
+
+
+def test_shots_at_the_same_moment_are_not_split_between_pages():
+    d = pathlib.Path(tempfile.mkdtemp())
+    for cid, ts in (("a", "2026-09-19T10:00:00"), ("b", "2026-09-19T10:00:00"),
+                    ("a", "2026-09-18T10:00:00")):
+        shots.save_shot(d, cid, {"timestamp": ts})
+    first = shots.page(d, None, limit=1)
+    assert len(first["shots"]) == 2 and first["more"] is True
+    assert len(shots.page(d, first["shots"][-1]["timestamp"])["shots"]) == 1
 
 
 if __name__ == "__main__":

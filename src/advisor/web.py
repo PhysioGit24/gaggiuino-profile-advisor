@@ -1742,6 +1742,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif self.path == "/api/coffees":
             self._send_json({"coffees": store.list_coffees(self.data_dir)})
+        elif self.path.partition("?")[0] == "/api/shots":
+            self._handle_shots_page()
         elif self.path == "/api/profiles":
             self._handle_profiles()
         elif self.path == "/api/machine":
@@ -1796,6 +1798,16 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # never leak a stack trace to the browser
             log.exception("request failed")
             self._send_json({"error": f"Server error: {exc}"}, status=500)
+
+    def _handle_shots_page(self):
+        """One page of older shots. Read-only."""
+        query = urllib.parse.parse_qs(self.path.partition("?")[2], keep_blank_values=True)
+        try:
+            page = shots.page(self.data_dir, query.get("before", [None])[0])
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, status=400)
+            return
+        self._send_json(page)
 
     def _handle_recommend(self):
         self._touch_power()
