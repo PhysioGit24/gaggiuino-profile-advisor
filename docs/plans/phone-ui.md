@@ -117,7 +117,7 @@ Files: `web.py`, `tests/test_offline.py`, `tests/test_engine.py`
   Stars, yield and profile stay under "More". Title is "Today's shot" or "Last shot".
 - [ ] While a shot runs: the ring fills toward 60 s with live seconds, bar and grams,
   polling every second and going back to two after. If the weight is missing, show "—".
-- [ ] Keep drafts, "Got it" and reopen, warnings, the power button and the full curve.
+- [ ] Keep drafts, "Got it" and reopen, every entry of `warnings`, the power button and the full curve.
 - [ ] Curve labels at least 11 px on a 390 px screen, in the page's colours, not overlapping,
   on the compare screen too.
 
@@ -126,6 +126,8 @@ Files: `web.py`, `tests/test_offline.py`
 
 - [ ] Shots grouped under Today, Yesterday, then the date, each with its small ring. Tapping
   one opens it with the same controls as Today. "Show older" loads the next page.
+- [ ] An unassigned shot can be filed under any saved coffee, not only the active one, through
+  the existing `/api/shots/assign`. Shots imported from the SD card arrive unassigned.
 
 ### 7. Coffees
 Files: `web.py`, `tests/test_offline.py`
@@ -137,6 +139,8 @@ Files: `web.py`, `tests/test_offline.py`
 - [ ] The coffee page: its details, days since roast (worked out by the server), Edit,
   "I'm brewing this", its best profile with the reasons, the generated profile, alternatives,
   Push and Compare. Delete asks first.
+- [ ] Clearing a field in Edit clears it on disk: Edit sends `replace: true`, which drops the form's
+  own fields from the old record before merging. Pinned settings survive. Test both.
 
 ### 8. Compare, push and Machine
 Files: `web.py`, `tests/test_offline.py`, `tests/test_engine.py`
