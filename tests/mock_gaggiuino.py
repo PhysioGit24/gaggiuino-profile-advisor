@@ -74,7 +74,7 @@ class MockState:
         self.selected_id = None
         self.script = [dict(_IDLE)]  # status frames served by /api/system/status
         self.script_i = 0
-        self.card = {}               # shot id -> the /api/shots/<id> answer
+        self.card = {}               # shot id -> the /api/shots/<id> answer; None: no history
         self.card_reads_left = None  # after this many shot reads the card drops out
         self.requests = []           # (method, path, Connection header)
         # seed a couple of on-machine profiles
@@ -153,6 +153,8 @@ class _Handler(BaseHTTPRequestHandler):
                 pid = int(self.path.rsplit("/", 1)[-1])
                 p = next((x for x in self.st.profiles if x["id"] == pid), None)
                 self._json(p or {}, status=200 if p else 404)
+            elif self.path.startswith("/api/shots/") and self.st.card is None:
+                self._json({"error": "not found"}, status=404)
             elif self.path == "/api/shots/latest":
                 self._json([{"lastShotId": max(self.st.card, default=0)}])
             elif self.path.startswith("/api/shots/"):

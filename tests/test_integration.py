@@ -4,10 +4,12 @@ Gaggiuino (tests/mock_gaggiuino.py). No real machine, no mains risk.
 Run directly (`python tests/test_integration.py`) or under pytest.
 """
 
+import contextlib
 import json
 import pathlib
 import sys
 import tempfile
+import threading
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -832,6 +834,169 @@ def test_a_missed_shot_right_after_an_already_checked_one_is_not_lost():
     httpd.state.card[2] = _card_shot(2, start + timedelta(minutes=11, seconds=15))
     assert card.check_new(host, data_dir, lambda: True) == 1
     assert _imported(data_dir) == [2]
+
+
+def _until(cond, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < deadline, "gave up waiting"
+        time.sleep(0.02)
+
+
+@contextlib.contextmanager
+def _auto_import(host, data_dir, **watcher_args):
+    watcher = capture.Watcher(data_dir, host, idle_interval=0.05, active_interval=0.05,
+                              **watcher_args)
+    auto = card.AutoImport(watcher, settle_s=0.2, min_gap_s=0, tick_s=0.02)
+    watcher.start()
+    auto.start()
+    try:
+        yield watcher, auto
+    finally:
+        auto.stop()
+        watcher.stop()
+
+
+def _card_reads(httpd):
+    return [p for _, p, _ in list(httpd.state.requests) if p.startswith("/api/shots/")]
+
+
+def test_missed_shots_are_imported_by_themselves_without_touching_the_plug():
+    httpd, host, data_dir, start = _card_of(1, 2)
+    seen = start + timedelta(minutes=10, seconds=30)
+    shots.save_shot(data_dir, "olle", {"timestamp": seen.isoformat(), "durationSeconds": 30.0})
+    touched = []
+    with _auto_import(host, data_dir, on_shot=lambda: touched.append(1)) as (_, auto):
+        _until(lambda: _imported(data_dir) == [2])
+        assert len(shots.list_shots(data_dir)) == 2, "the recorded one was doubled"
+        assert auto.warning() is None and not touched
+
+
+def test_the_card_is_not_read_while_a_shot_runs():
+    httpd, host, data_dir, _ = _card_of(1)
+    httpd.state.script = [mock_gaggiuino._frame(9.0, 93.0, 0.0, brewing=True)]
+    with _auto_import(host, data_dir) as (watcher, _):
+        _until(lambda: watcher.snapshot()["capturing"])
+        time.sleep(0.5)                                   # well past the settle time
+        assert _card_reads(httpd) == []
+        httpd.state.script = [dict(mock_gaggiuino._IDLE)]
+        _until(lambda: _imported(data_dir) == [1])
+
+
+def test_the_watcher_is_idle_only_when_nothing_is_happening():
+    httpd, host = mock_gaggiuino.start_in_thread()
+    w = capture.Watcher(pathlib.Path(tempfile.mkdtemp()), host, idle_interval=0.05)
+    assert not w.idle(), "never seen the machine"
+    w.start()
+    try:
+        _until(w.idle)
+        for busy in ({"brewing": True}, {"steaming": True}):
+            httpd.state.script = [mock_gaggiuino._frame(0.1, 93.0, 0.0, **busy)]
+            _until(lambda: not w.idle())
+            httpd.state.script = [dict(mock_gaggiuino._IDLE)]
+            _until(w.idle)
+        w._unsaved.append((None, {}))
+        assert not w.idle(), "a shot is still waiting to be saved"
+    finally:
+        w.stop()
+        w._thread.join(5)
+    w._unsaved.clear()
+    w._seen -= 60
+    assert not w.idle(), "an old sample says nothing about now"
+
+
+def test_an_unreadable_card_warns_capture_carries_on_and_it_clears_on_reconnect():
+    httpd, host, data_dir, _ = _card_of(1)
+    httpd.state.card_reads_left = 0
+    shortest, capture.MIN_SHOT_SECONDS = capture.MIN_SHOT_SECONDS, 0.3
+    try:
+        with _auto_import(host, data_dir) as (watcher, auto):
+            _until(lambda: len(_card_reads(httpd)) == 6)      # three tries, latest + newest
+            time.sleep(0.4)
+            assert len(_card_reads(httpd)) == 6, "kept trying a bad card"
+            assert auto.warning()["kind"] == "cardUnreadable"
+            httpd.state.arm_brew()
+            _until(lambda: shots.list_shots(data_dir))
+            assert auto.warning(), "cleared without a check that worked"
+            httpd.state.card_reads_left = None
+            watcher.set_host(host)                            # offline, then back
+            _until(lambda: _imported(data_dir) == [1])
+            _until(lambda: auto.warning() is None)
+    finally:
+        capture.MIN_SHOT_SECONDS = shortest
+
+
+def test_no_history_or_a_lost_machine_is_not_a_card_warning():
+    httpd, host, data_dir, _ = _card_of(1)
+    httpd.state.card = None                                   # no /api/shots at all
+    with _auto_import(host, data_dir) as (_, auto):
+        _until(lambda: _card_reads(httpd))
+        time.sleep(0.3)
+        assert auto.warning() is None and len(_card_reads(httpd)) == 1
+
+    real, calls = card._get, []
+
+    def switched_off(client, host, path):
+        calls.append(path)
+        raise (RuntimeError("a bug") if len(calls) == 1 else httpx.ConnectError("gone"))
+
+    card._get = switched_off
+    try:
+        with _auto_import(host, data_dir) as (_, auto):
+            _until(lambda: len(calls) == 3)                   # the thread outlived both
+            assert auto.warning() is None
+    finally:
+        card._get = real
+
+
+def test_a_check_cut_short_by_a_shot_is_finished_afterwards():
+    httpd, host, data_dir, _ = _card_of(1, 2, 3)
+    real = card._get
+
+    def brew_starts(client, host, path):
+        if path == "1" and len(_card_reads(httpd)) < 3:
+            httpd.state.script = [mock_gaggiuino._frame(0.1, 93.0, 0.0, steaming=True)]
+            time.sleep(0.3)
+        return real(client, host, path)
+
+    card._get = brew_starts
+    try:
+        with _auto_import(host, data_dir) as (watcher, _):
+            _until(lambda: _imported(data_dir) == [1, 3])
+            httpd.state.script = [dict(mock_gaggiuino._IDLE)]
+            _until(lambda: _imported(data_dir) == [1, 2, 3])
+    finally:
+        card._get = real
+
+
+def test_the_automatic_check_stops_at_once():
+    w = capture.Watcher(pathlib.Path(tempfile.mkdtemp()), "127.0.0.1:9")
+    auto = card.AutoImport(w, tick_s=60)
+    auto.start()
+    began = time.monotonic()
+    auto.stop()
+    assert time.monotonic() - began < 1 and not auto._thread.is_alive()
+
+
+def test_the_page_is_told_when_the_card_cannot_be_read():
+    from http.server import ThreadingHTTPServer
+
+    from advisor import web
+
+    class Broken:
+        def warning(self):
+            return {"level": "warn", "kind": "cardUnreadable", "text": "no card"}
+
+    handler = type("H", (web._Handler,), {"data_dir": pathlib.Path(tempfile.mkdtemp()),
+                                          "machine_host": "127.0.0.1:9", "card_import": Broken()})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        got = httpx.get(f"http://127.0.0.1:{httpd.server_address[1]}/api/machine").json()
+        assert [w["kind"] for w in got["warnings"]] == ["cardUnreadable"], got
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_another_website_cannot_give_the_app_commands():

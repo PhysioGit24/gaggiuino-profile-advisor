@@ -28,7 +28,7 @@ import urllib.parse
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from advisor import (calibrate, capture, clock, coffee_input, diagnose, engine, jsonfile,
+from advisor import (calibrate, capture, card, clock, coffee_input, diagnose, engine, jsonfile,
                      machine, power, prefs, preview, shots, store, sync, vision)
 
 # Reject decoded request bodies larger than this (base64 image uploads).
@@ -1708,6 +1708,7 @@ class _Handler(BaseHTTPRequestHandler):
     machine_host: str
     watcher: "capture.Watcher | None" = None
     power: "power.PowerGuard | None" = None
+    card_import: "card.AutoImport | None" = None
 
     def log_message(self, fmt, *args):  # quieter than the default
         log.debug("%s - %s", self.address_string(), fmt % args)
@@ -1859,6 +1860,8 @@ class _Handler(BaseHTTPRequestHandler):
             snap = self.watcher.snapshot()
         else:
             snap = {"online": False, "capturing": False, "host": self.machine_host, "lastError": None}
+        if self.card_import and (warning := self.card_import.warning()):
+            snap["warnings"] = snap.get("warnings", []) + [warning]
         snap["recentShots"] = shots.recent_summaries(self.data_dir)
         snap["days"] = [str(clock.today()), str(clock.today() - timedelta(days=1))]
         # PowerGuard.snapshot() is redacted by construction — no local key here.
@@ -2263,6 +2266,9 @@ def serve(host: str, port: int, data_dir: pathlib.Path, machine_host: str) -> No
     watcher = capture.Watcher(data_dir, machine_host, on_shot=guard.touch)
     watcher.start()
     _Handler.watcher = watcher
+    card_import = card.AutoImport(watcher)  # fills in shots live capture missed
+    card_import.start()
+    _Handler.card_import = card_import
 
     stopping = threading.Event()
     threading.Thread(target=_fill_library, args=(data_dir, watcher, stopping),
@@ -2288,6 +2294,7 @@ def serve(host: str, port: int, data_dir: pathlib.Path, machine_host: str) -> No
         print("\nStopping.")
     finally:
         stopping.set()
+        card_import.stop()
         watcher.stop()
         guard.stop()
         httpd.server_close()

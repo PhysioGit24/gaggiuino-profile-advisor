@@ -67,17 +67,18 @@ Files: `src/advisor/card.py`, `tests/test_integration.py`
 
 ### 3. Run it by itself
 Files: `src/advisor/card.py`, `src/advisor/capture.py`, `src/advisor/web.py`, `tests/test_integration.py`
-- [ ] `Watcher.idle() -> bool`: online, no shot being recorded, brew switch and steam off, and no
+- [x] `Watcher.idle() -> bool`: online, no shot being recorded, brew switch and steam off, and no
       finished shot still waiting to be saved (otherwise the card's copy would be a duplicate).
-- [ ] `card.AutoImport(watcher)` with `start()`, `stop()` and `warning() -> dict | None`. A check is
+- [x] `card.AutoImport(watcher)` with `start()`, `stop()` and `warning() -> dict | None`. A check is
       due at start and each time the watcher goes from offline to online. It runs once `idle()` has
       held for `SETTLE_S = 60`, at least `MIN_GAP_S = 600` after the previous one. After a failure
       it tries again after `MIN_GAP_S`, three times at most, then waits for the next reconnect.
       Nothing it raises may end the thread. Read `watcher.host` for each check.
-- [ ] Log one line for each import ("Imported 2 shots from the memory card") and each new failure.
-- [ ] `serve` starts and stops it. `_handle_machine` adds `warning()` to `warnings`:
+- [x] Log one line for each import ("Imported 2 shots from the memory card") and each new failure.
+- [x] `serve` starts and stops it. `_handle_machine` adds `warning()` to `warnings`:
       `{"level": "warn", "kind": "cardUnreadable", "text": "The machine's SD card can't be read, so it isn't backing up your shots. Turn the machine off and on; if this stays, reseat the card."}`.
       It clears after a check that works. Firmware without shot history gives no warning.
+- [x] Reconnects are counted by `Watcher.connections`, so a blip between two ticks is not missed.
 - Tests, with short delays: a shot pulled while the app was off appears once the app starts; one
   recorded live isn't doubled; nothing is read while a shot runs; an unreadable card warns and
   live capture still records; the warning clears; the plug's idle timer isn't touched.

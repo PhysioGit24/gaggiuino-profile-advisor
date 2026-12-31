@@ -26,6 +26,7 @@ card.
 import json
 import logging
 import pathlib
+import threading
 import time
 from datetime import datetime
 from typing import Any, Callable
@@ -47,6 +48,16 @@ MAX_GAP = 5
 MATCH_SLACK_S = 60.0
 # A machine that never got the time reports 1970. Such a shot can't be placed.
 EARLIEST = datetime(2025, 1, 1, tzinfo=clock.LOCAL).timestamp()
+# Automatic checks: how long the machine must sit idle first, the least gap
+# between two, and how many failures before waiting for a reconnect.
+SETTLE_S = 60.0
+MIN_GAP_S = 600.0
+MAX_TRIES = 3
+WARNING = {
+    "level": "warn", "kind": "cardUnreadable",
+    "text": ("The machine's SD card can't be read, so it isn't backing up your shots. Turn "
+             "the machine off and on; if this stays, reseat the card."),
+}
 
 _COLUMNS = {
     "t": "timeInShot", "pressure": "pressure", "flow": "pumpFlow",
@@ -57,6 +68,10 @@ _COLUMNS = {
 
 class CardError(Exception):
     """The machine answered, but not with shot history."""
+
+
+class NoHistory(CardError):
+    """This firmware keeps no history, which is no fault of the card."""
 
 
 def _get(client: httpx.Client, host: str, path: str) -> Any:
@@ -77,7 +92,7 @@ def _get(client: httpx.Client, host: str, path: str) -> Any:
 def latest_id(client: httpx.Client, host: str) -> int:
     data = _get(client, host, "latest")
     if not isinstance(data, dict) or "lastShotId" not in data:
-        raise CardError("this firmware has no shot history at /api/shots/latest")
+        raise NoHistory("this firmware has no shot history at /api/shots/latest")
     return int(data["lastShotId"])
 
 
@@ -279,8 +294,78 @@ def check_new(host: str, data_dir: pathlib.Path, may_read: Callable[[], bool]) -
         if f["id"] <= through and (i in matches or f["status"] == "new"):
             claimed.add(matches.get(i, f["shot"]).get("timestamp"))
     saved = save_new(data_dir, found)
+    if saved:
+        log.info("Imported %d shot%s from the memory card", saved, "" if saved == 1 else "s")
     # Saved before remembered: after a crash here the next check finds them recorded.
     jsonfile.write(state, {"lastId": through, "claimed": sorted(claimed)[-20:]})
     if failure:
         raise failure
     return saved
+
+
+class AutoImport:
+    """Runs check_new by itself: once at start and after each reconnect, when
+    the machine has sat idle for a while."""
+
+    def __init__(self, watcher: "capture.Watcher", settle_s: float = SETTLE_S,
+                 min_gap_s: float = MIN_GAP_S, tick_s: float = 1.0) -> None:
+        self.watcher = watcher
+        self.settle_s, self.min_gap_s, self.tick_s = settle_s, min_gap_s, tick_s
+        self._warning: dict[str, str] | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="card-import", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(5)
+
+    def warning(self) -> dict[str, str] | None:
+        return self._warning
+
+    def _run(self) -> None:
+        connection = idle_since = checked_at = failure = None
+        due, tries = True, 0
+        while not self._stop.is_set():
+            try:
+                if self.watcher.connections != connection:
+                    connection, due, tries = self.watcher.connections, True, 0
+                now = time.monotonic()
+                if not self.watcher.idle():
+                    idle_since = None
+                elif idle_since is None:
+                    idle_since = now
+                if (due and idle_since is not None and now - idle_since >= self.settle_s
+                        and (checked_at is None or now - checked_at >= self.min_gap_s)):
+                    interrupted = False
+
+                    def may_read() -> bool:
+                        nonlocal interrupted
+                        ok = not self._stop.is_set() and self.watcher.idle()
+                        interrupted = interrupted or not ok
+                        return ok
+
+                    try:
+                        check_new(self.watcher.host, self.watcher.data_dir, may_read)
+                        if not interrupted:  # cut short: still due, to finish later
+                            due, failure, self._warning = False, None, None
+                    except NoHistory as exc:
+                        due, self._warning = False, None
+                        log.info("No automatic import: %s.", exc)
+                    except Exception as exc:
+                        tries += 1
+                        due = tries < MAX_TRIES
+                        if isinstance(exc, CardError):  # not a machine that went away
+                            self._warning = WARNING
+                        reason = f"{type(exc).__name__}: {exc}"
+                        if reason != failure:
+                            log.warning("Couldn't check the memory card: %s", reason)
+                        failure = reason
+                    finally:
+                        checked_at = time.monotonic()
+            except Exception:
+                log.exception("The automatic card check failed.")
+            self._stop.wait(self.tick_s)
