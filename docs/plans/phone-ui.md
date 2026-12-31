@@ -153,6 +153,6 @@ Files: `web.py`, `tests/test_offline.py`, `tests/test_engine.py`
 ### 9. Check and document
 - [x] Walk every screen with Playwright at 390x844 and 360x640 against the mock machine: a
   live shot, a Hebrew name, no scale, machine offline. No console errors, no sideways scroll.
-- [ ] README (free key setup and what Google does with the photos), `docs/DESIGN.md`, the
+- [x] README (free key setup and what Google does with the photos), `docs/DESIGN.md`, the
   CLAUDE.md UI and environment lines, and new screenshots from invented data.
 - [ ] Code review, fixes, then the pull request.

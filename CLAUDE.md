@@ -56,7 +56,7 @@ Machine address resolution: `--host` / `--machine-host` flag, then
 
 Other env vars: `GPA_ALLOWED_HOSTS` (extra names the web UI may be reached by),
 `GPA_TZ` (shot timestamps; default `Asia/Jerusalem`),
-`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`, `GAGGIUINO_VISION_PROVIDER`,
+`GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`, `GAGGIUINO_VISION_PROVIDER`,
 `GAGGIUINO_VISION_MODEL` (bag-photo reading only). The systemd service reads
 keys from `~/.config/gaggiuino-advisor.env`, not the shell.
 
@@ -98,6 +98,7 @@ src/advisor/        the package (entry point: cli.py:main → `recommend`)
   power.py          Tuya smart-plug on/off (wall socket only)
   sync.py           stock + community profile sync and normalization
   web.py            local web UI server (single self-contained page, no build step)
+  assets/           the page's heading font (OFL) and its licence
   jsonfile.py       atomic writes and the shot-log lock; use it for anything under data/
   store.py, shots.py, coffee_input.py, validation.py, vision.py, clock.py
 schema/             JSON Schemas: coffee, profile, recommendation
@@ -159,7 +160,7 @@ path with real caution:
   activity.)
 - Read-only tools (`probe`, `wsprobe`, `capture`, `import-shots`) must stay GET-only / send
   nothing.
-- The web server has no login. Every POST goes through `web.refusal()`, which
+- The web server has no login. Every POST and every `/api/` GET goes through `web.refusal()`, which
   rejects requests from other websites; don't add a command on GET.
 - Develop and test write paths against `tests/mock_gaggiuino.py`, never the
   real machine.
@@ -207,7 +208,8 @@ and reaching the machine only through the existing confirm-and-push path
 - Module docstrings explain the *why* and the decisions behind the code;
   keep them current when behaviour changes. Tests pin engine constants and
   safety bounds, so update tests deliberately, not to make them pass.
-- Web UI: dark, English only, shot-first; coffee names keep `dir="auto"`.
+- Web UI: phone only (no desktop layout), four tabs, dark with RAL 8007 brown, a ring
+  per shot whose thickness is the pressure; English only; coffee names keep `dir="auto"`.
   No frontend framework or build step.
 - Times shown to the user are Jerusalem time via `clock.py`, never the
   host's UTC clock.
