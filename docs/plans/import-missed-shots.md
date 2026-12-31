@@ -90,7 +90,7 @@ Files: `src/advisor/card.py`, `src/advisor/capture.py`, `src/advisor/web.py`, `t
       hardware lines (card confirmed 2026-12-31, automatic); the storage part of `docs/DESIGN.md`.
 
 ### 5. Finish
-- [ ] Full suite, code review, fixes, pull request. Eshed merges.
+- [x] Full suite, code review, fixes, pull request. Eshed merges.
 - [ ] After the merge and restart: check on the real machine that the first automatic check adds
       nothing (all 45 are already in), then that it brings in a shot pulled with the app stopped.
 
