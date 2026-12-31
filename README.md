@@ -477,7 +477,7 @@ first, then OpenAI, then Gemini:
 ```bash
 export ANTHROPIC_API_KEY=...        # uses Claude (default model: Haiku)
 export OPENAI_API_KEY=...           # uses GPT (default: gpt-4o-mini)
-export GEMINI_API_KEY=...           # uses Gemini (default: gemini-3.8-flash)
+export GEMINI_API_KEY=...           # uses Gemini (default: gemini-3.8-flash; if busy, one retry on gemini-3.5-flash-lite)
 # optional overrides:
 export GAGGIUINO_VISION_PROVIDER=gemini|anthropic|openai
 export GAGGIUINO_VISION_MODEL=<model-id>

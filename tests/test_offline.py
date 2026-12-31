@@ -2290,19 +2290,22 @@ def _gemini(status=200, body=None, raises=None, **env):
              "GAGGIUINO_VISION_PROVIDER", "GAGGIUINO_VISION_MODEL")
     old_env = {n: os.environ.pop(n) for n in names if n in os.environ}
     os.environ.update({k: v for k, v in env.items() if v is not None})
-    calls, real = [], vision.httpx.post
+    calls, real, real_sleep = [], vision.httpx.post, vision.time.sleep
+    statuses = list(status) if isinstance(status, (list, tuple)) else [status]
 
     def post(url, **kwargs):
         calls.append((url, kwargs))
         if raises:
             raise raises
-        return httpx.Response(status, json=body or {}, request=httpx.Request("POST", url))
+        code = statuses[min(len(calls), len(statuses)) - 1]   # the last one repeats
+        return httpx.Response(code, json=body or {}, request=httpx.Request("POST", url))
 
     vision.httpx.post = post
+    vision.time.sleep = lambda s: None
     try:
         yield calls
     finally:
-        vision.httpx.post = real
+        vision.httpx.post, vision.time.sleep = real, real_sleep
         for n in names:
             os.environ.pop(n, None)
         os.environ.update(old_env)
@@ -2348,13 +2351,38 @@ def test_gemini_failures_are_plain_and_never_carry_the_key():
                                              "details": [{"reason": "API_KEY_INVALID"}]}}) == refused
     assert error(status=401, body=echo) == error(status=403, body=echo) == refused
     assert "400" in error(status=400, body={"error": {"message": "Unable to process image"}})
-    assert "500" in error(status=500, body=echo)
+    busy = "Gemini is busy right now. Try again in a minute or type it in."
+    assert error(status=500, body=echo) == error(raises=httpx.ReadTimeout(_FAKE_KEY)) == busy
     assert "reach" in error(raises=httpx.LocalProtocolError(f"Illegal header value {_FAKE_KEY}"))
     unread = "Gemini couldn't read that photo."
     for body in ({}, {"candidates": []}, {"candidates": [{"finishReason": "SAFETY"}]},
                  {"candidates": [{"content": {"parts": [{"text": "hm", "thought": True}]}}]}):
         assert error(body=body) == unread, body
     assert "GEMINI_API_KEY" in error(GEMINI_API_KEY=None, GAGGIUINO_VISION_PROVIDER="gemini")
+
+
+def test_a_struggling_gemini_is_tried_once_more():
+    from advisor import vision
+
+    reply = {"candidates": [{"content": {"parts": [{"text": '{"name": "Hill Lot"}'}]}}]}
+    models = lambda calls: [url.rsplit("/", 1)[1].split(":")[0] for url, _ in calls]
+
+    def read(**kw):
+        with _gemini(body=reply, **kw) as calls:
+            try:
+                got = vision.extract_coffee_from_image("aW1n")
+            except RuntimeError as exc:
+                got = str(exc)
+        assert all(sent["timeout"] == 30.0 for _, sent in calls)
+        return got, models(calls)
+
+    default = vision._DEFAULT_MODEL["gemini"]
+    assert read(status=[503, 200]) == ({"name": "Hill Lot"}, [default, "gemini-3.5-flash-lite"])
+    said, tried = read(status=503)
+    assert "busy" in said and len(tried) == 2
+    said, tried = read(status=429)
+    assert "limit" in said and tried == [default]
+    assert read(status=[502, 200], GAGGIUINO_VISION_MODEL="mine")[1] == ["mine", "mine"]
 
 
 def test_which_reader_is_used_and_whether_the_page_can_scan():

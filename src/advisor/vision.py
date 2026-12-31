@@ -11,6 +11,8 @@ supported and chosen by environment:
 
 Gemini has a free tier, so its errors are written for the person holding the
 phone. They never quote the reply or the exception, which could repeat the key.
+The free tier is often overloaded, so a 500/502/503/504 or a timeout is tried
+once more, two seconds later, on a lighter model (or the one you set).
 
 Only httpx is used (already a dependency) — no vendor SDKs.
 """
@@ -18,6 +20,7 @@ Only httpx is used (already a dependency) — no vendor SDKs.
 import json
 import os
 import re
+import time
 from typing import Any
 
 import httpx
@@ -26,6 +29,7 @@ from advisor.coffee_input import VALID_ROAST_LEVELS, match_process
 
 _DEFAULT_MODEL = {"anthropic": "claude-haiku-4-5-20251001", "openai": "gpt-4o-mini",
                   "gemini": "gemini-3.8-flash"}
+_GEMINI_LIGHTER = "gemini-3.5-flash-lite"
 # In the order they are tried.
 _KEY = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY"}
 
@@ -183,7 +187,7 @@ def _call_gemini(model: str, image_b64: str, media_type: str) -> str:
             {"inline_data": {"mime_type": media_type, "data": image_b64}},
             {"text": _PROMPT},
         ]}]},
-        timeout=60.0,
+        timeout=30.0,   # two tries, so the phone waits about a minute at most
     )
     resp.raise_for_status()
     candidates = resp.json().get("candidates") or [{}]
@@ -192,6 +196,22 @@ def _call_gemini(model: str, image_b64: str, media_type: str) -> str:
     if not text.strip():
         raise RuntimeError("Gemini couldn't read that photo.")
     return text
+
+
+def _call_gemini_twice(model: str, image_b64: str, media_type: str) -> str:
+    """Once more when Gemini itself is struggling. Anything else is raised as is."""
+    again = model if os.environ.get("GAGGIUINO_VISION_MODEL") else _GEMINI_LIGHTER
+    for attempt, name in enumerate((model, again)):
+        if attempt:
+            time.sleep(2)
+        try:
+            return _call_gemini(name, image_b64, media_type)
+        except httpx.TimeoutException:
+            pass
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in (500, 502, 503, 504):
+                raise
+    raise RuntimeError("Gemini is busy right now. Try again in a minute or type it in.")
 
 
 def _gemini_error(response: httpx.Response) -> str:
@@ -217,7 +237,7 @@ def extract_coffee_from_image(image_b64: str, media_type: str = "image/jpeg") ->
     model = _model(provider)
     if not os.environ.get(_KEY[provider]):
         raise RuntimeError(f"Set {_KEY[provider]} to scan photos.")
-    call = {"anthropic": _call_anthropic, "openai": _call_openai, "gemini": _call_gemini}[provider]
+    call = {"anthropic": _call_anthropic, "openai": _call_openai, "gemini": _call_gemini_twice}[provider]
     try:
         text = call(model, image_b64, media_type)
     except httpx.HTTPStatusError as exc:
