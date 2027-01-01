@@ -144,7 +144,7 @@ Files: `web.py`, `tests/test_offline.py`
 - [x] README (what is sent, and that the key is optional), `docs/SPEC.md` 3.0 and the shot
   fields, `docs/DESIGN.md` storage, `CLAUDE.md` (the key is no longer for bag photos only),
   docstrings of `vision.py` and `diagnose.py`.
-- [ ] Code review, fixes, pull request.
+- [x] Code review, fixes, pull request.
 
 ## Done when
 
