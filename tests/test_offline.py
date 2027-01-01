@@ -906,14 +906,19 @@ def test_the_push_sheet_needs_no_typing():
     fix = js[js.index("function applyFix("):js.index("async function assignShot(")]
     # All three numbers, from the suggestion first and then from what the shot ran on.
     for part in ("sug.temperature || s.targetTemperatureC", "targetYieldGrams || s.yieldGrams || s.finalWeightGrams",
-                 "sug.yieldGrams ||", "Math.round(", "(sug.from || {}).yieldGrams || (s.settings", f"preferredDoseGrams) || {engine.DEFAULT_DOSE_GRAMS:g}"):
+                 "sug.yieldGrams ||", "Math.round(", "(sug.from || {}).yieldGrams || (s.settings", "doseFor(c)"):
         assert part in fix, part
+    # One dose for the button and the sheet.
+    assert f"preferredDoseGrams) || {engine.DEFAULT_DOSE_GRAMS:g}" in js and "fixLabel(sug, doseFor(" in js
+    # Ratios on screen: no grams in or out.
+    for gone in ('"g in"', '"g out"', "g out`", "g in /", 'id="ovrYield"'):
+        assert gone not in js, gone
     push = js[js.index('id="pushSheet"'):js.index("<script>")]
     order = [push.index(m) for m in ('id="pushNums"', 'id="modalWillDo"', 'id="modalChanges"',
              'id="modalBounds"', 'id="ovrRemember"', 'id="modalConfirm"', 'id="modalCancel"', 'id="ovrFold"')]
     assert order == sorted(order), order
     fold = push[push.index('id="ovrFold"'):push.index("</details>")]
-    assert "Change the numbers" in fold and all(f'id="{i}"' in fold for i in ("ovrTemp", "ovrDose", "ovrYield"))
+    assert "Change the numbers" in fold and all(f'id="{i}"' in fold for i in ("ovrTemp", "ovrRatio", "ovrDose"))
     assert "ovrRemember" not in fold
 
 
@@ -1776,13 +1781,19 @@ def test_the_push_preview_says_replace_or_new_version():
     assert machine.push_lines({**prepared, "boundsOk": False}) == ("Nothing will be sent.", [])
     # Over a profile already there, what the diff leaves out is still said, once.
     sending = {**prepared, "params": {"temperature": 93.0, "doseGrams": 18, "yieldGrams": 36}}
-    assert machine.push_lines(sending)[0].endswith("selects it. Sends 18g in, 36g out.")
+    assert machine.push_lines(sending)[0].endswith("selects it. 18 g dose, stops at 36 g in the cup.")
     same = {**sending, "plan": {**plan, "diff": {"params": [], "structural": []}}}
-    assert machine.push_lines(same)[0].endswith("Sends 93°C, 18g in, 36g out.")
+    assert machine.push_lines(same)[0].endswith("Sends 93°C. 18 g dose, stops at 36 g in the cup.")
+    # A ratio line says what moved; the grams are in the sentence.
+    moved = {**sending, "plan": {**plan, "diff": {"structural": [], "params": [
+        "temp 94→93°C", "yield 40→36g", "dose 17→18g", "ratio 1:2.4→1:2"]}}}
+    assert machine.push_lines(moved)[1] == ["temp 94→93°C", "ratio 1:2.4→1:2"]
     new = {**prepared, "summary": "temp 93→93°C · yield 36→38g",
            "plan": {**plan, "action": "create"}}
-    # A new profile has nothing on the machine to differ from: the numbers above say it all.
+    # A new profile has nothing on the machine to differ from.
     assert machine.push_lines(new) == ("Adds 'Bean' to m and selects it.", [])
+    assert machine.push_lines({**new, "params": sending["params"]}) == (
+        "Adds 'Bean' to m and selects it. 18 g dose, stops at 36 g in the cup.", [])
     prepared["plan"] = {**plan, "action": "newVersion", "name": "Bean v2", "replaceIds": []}
     said = machine.describe_push(prepared)
     assert "Creates 'Bean v2'" in said and "Both stay on the machine" in said

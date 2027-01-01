@@ -98,16 +98,16 @@ Files: `diagnose.py`, `tests/test_diagnose.py`, `docs/SPEC.md` 3.0, `docs/resear
 ### 5. Ratios on screen
 Files: `web.py`, `machine.py`, `tests/test_offline.py`
 
-- [ ] One page helper turns a yield and dose into "1:2.2" (1 decimal, trailing ".0" dropped).
-- [ ] Push sheet rows: "91 °C, was 92" and "Ratio 1:2, was 1:2.2". No "g in" or "g out" rows.
-- [ ] Fix button: "Push 1:2.2 → 1:2". Recommendation: drop the in/out chip, keep the ratio chip.
-- [ ] `push_lines`: instead of "Sends 18g in, 36g out", end with "18 g dose, stops at 36 g in the
+- [x] One page helper turns a yield and dose into "1:2.2" (1 decimal, trailing ".0" dropped).
+- [x] Push sheet rows: "91 °C, was 92" and "Ratio 1:2, was 1:2.2". No "g in" or "g out" rows.
+- [x] Fix button: "Push 1:2.2 → 1:2". Recommendation: drop the in/out chip, keep the ratio chip.
+- [x] `push_lines`: instead of "Sends 18g in, 36g out", end with "18 g dose, stops at 36 g in the
   cup." for every action that has both numbers, so what is sent is still on screen; a
   temperature that isn't in the changes stays named. Leave the dose and yield lines out of the
   changes when a ratio line is there.
-- [ ] "Change the numbers": Temperature, Ratio ("1:" and a number, up to 2 decimals) and Dose.
+- [x] "Change the numbers": Temperature, Ratio ("1:" and a number, up to 2 decimals) and Dose.
   Yield = ratio x dose to the nearest 0.5 g. An untouched sheet sends exactly the numbers it
   was opened with. Range checks still run on the resulting yield.
-- [ ] Weights measured on the scale (the ring, the live shot, the curve, the "yield g" box)
+- [x] Weights measured on the scale (the ring, the live shot, the curve, the "yield g" box)
   stay in grams.
-- [ ] Phone check, docs (README, SPEC), review, PR 9 updated.
+- [x] Phone check, docs (README, SPEC), review, PR 9 updated.

@@ -44,7 +44,7 @@ problem, what was left out and why, and how it was built by directing AI agents.
 - **Pushes to the machine, done right.** Imports the profile **named after the
   coffee** (`Coffee · Roaster`) with the recommended temperature / yield / recipe
   baked in, replacing any previous same-named profile — behind a confirm + bounds
-  check. The sheet shows temperature, dose and yield already filled in.
+  check. The sheet shows temperature and ratio (1:2.2) already filled in.
 - **Follows the coffee you choose.** If that coffee's profile is already on the
   machine, it is selected; nothing is added or changed, and never during a shot.
 - **Records your shots.** It captures the *actual* brew trace (pressure / flow /
@@ -372,7 +372,7 @@ and shows time, pressure and grams ("—" if there is no scale reading).
 
 **Grind advice is text; recipe changes get a button.** "Grind one step finer" is
 something you do at the grinder, so there's nothing to press. "Raise the
-temperature 1°C" is something the app can push, so it gets a `93° → 94°` button
+temperature 1°C" is something the app can push, so it gets a `93° → 94°` button (or `1:2.2 → 1:2` for a shorter ratio)
 which opens the usual preview-and-confirm. The asymmetry is deliberate and
 tested; a push button on a grind verdict would be theatre.
 

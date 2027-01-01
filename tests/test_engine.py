@@ -747,7 +747,7 @@ def test_a_pinned_dose_beats_the_roasters_and_the_default():
 def test_the_push_modal_lets_you_change_the_numbers():
     from advisor import web
 
-    for marker in ('id="ovrTemp"', 'id="ovrDose"', 'id="ovrYield"', 'id="ovrRemember"',
+    for marker in ('id="ovrTemp"', 'id="ovrDose"', 'id="ovrRatio"', 'id="ovrRemember"',
                    "overrideParams", "checkOverrides", "refreshPushPreview",
                    'id="prefTemp"', "/api/prefs"):
         assert marker in web._PAGE, marker

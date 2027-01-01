@@ -564,12 +564,12 @@ _PAGE = """<!doctype html>
     <div class="ovrf"><label for="ovrTemp">Temperature °C</label>
       <input id="ovrTemp" type="number" step="0.5" inputmode="decimal">
       <span class="was" id="wasTemp"></span></div>
+    <div class="ovrf"><label for="ovrRatio">Ratio 1:</label>
+      <input id="ovrRatio" type="number" step="0.05" inputmode="decimal">
+      <span class="was" id="wasRatio"></span></div>
     <div class="ovrf"><label for="ovrDose">Dose g</label>
       <input id="ovrDose" type="number" step="0.1" inputmode="decimal">
       <span class="was" id="wasDose"></span></div>
-    <div class="ovrf"><label for="ovrYield">Yield g</label>
-      <input id="ovrYield" type="number" step="0.5" inputmode="decimal">
-      <span class="was" id="wasYield"></span></div>
   </div>
   </details>
   <details class="more"><summary>Raw JSON</summary><pre id="modalProfile" dir="ltr"></pre></details>
@@ -1089,8 +1089,6 @@ $("activeSetBtn").onclick = () => {
 function renderRec(rec, curve) {
   const p = rec.recommendedProfile, chips = [];
   if (rec.suggestedTemperatureC != null) chips.push(`<span class="chip"><b>${rec.suggestedTemperatureC}°C</b></span>`);
-  if (rec.suggestedDoseGrams && rec.suggestedYieldGrams)
-    chips.push(`<span class="chip">${rec.suggestedDoseGrams}g in / ${rec.suggestedYieldGrams}g out</span>`);
   if (rec.suggestedRatio) chips.push(`<span class="chip">${esc(rec.suggestedRatio)}</span>`);
   chips.push(`<span class="chip">${esc(rec.confidence || "")} confidence</span>`);
   const alts = (rec.alternatives || []).map(a =>
@@ -1205,9 +1203,18 @@ let pushWas = {};
 // press the button rather than after.
 const SAFE_TEMP = [85, 98], SAFE_YIELD = [1, 150], SAFE_DOSE = [5, 40];
 
+const ratio = (y, d) => y && d ? "1:" + +(y / d).toFixed(1) : null;
+// What the ratio box opens with.
+const boxRatio = p => p.yieldGrams && p.doseGrams ? +(p.yieldGrams / p.doseGrams).toFixed(2) : null;
+
 function overrideParams() {
   const num = id => { const v = parseFloat($(id).value); return isNaN(v) ? null : v; };
-  return {temperature: num("ovrTemp"), doseGrams: num("ovrDose"), yieldGrams: num("ovrYield")};
+  const dose = num("ovrDose"), r = num("ovrRatio");
+  // Untouched, send the yield it was opened with: the rounded ratio can't drift it.
+  const same = r === boxRatio(recommendedParams) && dose === (recommendedParams.doseGrams ?? null);
+  return {temperature: num("ovrTemp"), doseGrams: dose,
+          yieldGrams: same ? recommendedParams.yieldGrams ?? null
+                      : r === null || dose === null ? null : Math.round(r * dose * 2) / 2};
 }
 
 function checkOverrides() {
@@ -1220,29 +1227,34 @@ function checkOverrides() {
     problems.push(`temperature must be ${SAFE_TEMP[0]}–${SAFE_TEMP[1]}°C`);
   if (missing("doseGrams") || p.doseGrams !== null && (p.doseGrams < SAFE_DOSE[0] || p.doseGrams > SAFE_DOSE[1]))
     problems.push(`dose must be ${SAFE_DOSE[0]}–${SAFE_DOSE[1]}g`);
-  if (missing("yieldGrams") || p.yieldGrams !== null && (p.yieldGrams <= SAFE_YIELD[0] || p.yieldGrams > SAFE_YIELD[1]))
+  if (p.yieldGrams !== null && (p.yieldGrams <= SAFE_YIELD[0] || p.yieldGrams > SAFE_YIELD[1]))
     problems.push(`yield must be under ${SAFE_YIELD[1]}g`);
+  else if (missing("yieldGrams") && $("ovrRatio").value === "") problems.push("enter a ratio");
 
-  for (const [id, key] of [["ovrTemp","temperature"],["ovrDose","doseGrams"],["ovrYield","yieldGrams"]]) {
-    const changed = p[key] !== null && recommendedParams[key] != null
-                    && Math.abs(p[key] - recommendedParams[key]) > 1e-9;
+  for (const [id, was, opened, unit] of [["ovrTemp", "wasTemp", recommendedParams.temperature, ""],
+       ["ovrDose", "wasDose", recommendedParams.doseGrams, ""],
+       ["ovrRatio", "wasRatio", boxRatio(recommendedParams), "1:"]]) {
+    const v = parseFloat($(id).value);
+    const changed = !isNaN(v) && opened != null && Math.abs(v - opened) > 1e-9;
     $(id).classList.toggle("changed", changed);
-    const was = {ovrTemp:"wasTemp", ovrDose:"wasDose", ovrYield:"wasYield"}[id];
-    $(was).textContent = changed ? `recommended ${recommendedParams[key]}` : "";
+    $(was).textContent = changed ? `recommended ${unit}${opened}` : "";
   }
-  $("pushNums").innerHTML = [["temperature", "°C", "temperature"], ["doseGrams", "g in", "dose"],
-                             ["yieldGrams", "g out", "yield"]].map(([key, unit, word]) => {
-    const was = pushWas[key] ?? recommendedParams[key];
-    return `<div>${p[key] === null ? "the profile's " + word
-      : esc(`${p[key]} ${unit}` + (was != null && was !== p[key] ? `, was ${was}` : ""))}</div>`;
-  }).join("");
+  const wasTemp = pushWas.temperature ?? recommendedParams.temperature;
+  const now = ratio(p.yieldGrams, p.doseGrams);
+  const before = ratio(pushWas.yieldGrams ?? recommendedParams.yieldGrams, recommendedParams.doseGrams);
+  $("pushNums").innerHTML = [
+    p.temperature === null ? "the profile's temperature"
+      : `${p.temperature} °C` + (wasTemp != null && wasTemp !== p.temperature ? `, was ${wasTemp}` : ""),
+    now === null ? "the profile's ratio"
+      : `Ratio ${now}` + (before !== null && before !== now ? `, was ${before}` : ""),
+  ].map(row => `<div>${esc(row)}</div>`).join("");
   if (problems.length || Object.values(p).includes(null)) $("ovrFold").open = true;
   $("ovrErr").textContent = problems.length ? problems.join(" · ") : "";
   // Only what the preview on screen described can be confirmed.
   $("modalConfirm").disabled = problems.length > 0 || previewed !== pushBody();
   return problems.length === 0;
 }
-["ovrTemp","ovrDose","ovrYield"].forEach(id => {
+["ovrTemp","ovrRatio","ovrDose"].forEach(id => {
   $(id).oninput = checkOverrides;
   // Re-run the dry-run preview on change, so the JSON shown is always the JSON
   // that would actually be sent — a stale preview beside an edited number is
@@ -1268,7 +1280,7 @@ async function openPush(name, source, params, bean) {
   $("ovrFold").open = false;
   $("ovrTemp").value = params && params.temperature != null ? params.temperature : "";
   $("ovrDose").value = params && params.doseGrams != null ? params.doseGrams : "";
-  $("ovrYield").value = params && params.yieldGrams != null ? params.yieldGrams : "";
+  $("ovrRatio").value = boxRatio(recommendedParams) ?? "";
   $("ovrRemember").checked = false;
   $("ovrRemember").parentElement.style.display = pendingBeanId ? "" : "none";
   $("ovrErr").textContent = "";
@@ -1634,7 +1646,7 @@ function renderShots(shots) {
   const all = shots.concat(older);
   // The server sends ten; fewer means there is nothing older to ask for.
   $("olderBtn").style.display = !noOlder && (shots.length >= 10 || older.length) ? "" : "none";
-  const sig = JSON.stringify([[...handled].length, days, savedCoffees.map(c => c.id), all.map(s =>
+  const sig = JSON.stringify([[...handled].length, days, savedCoffees.map(c => [c.id, c.preferredDoseGrams]), all.map(s =>
     [s.timestamp, s.rating, s.notes, s.grindSetting, s.yieldGrams, s.profileName,
      s.grindSource, s.verdict, s.comparedTo, s.previous, s.coffeeId, s.tasteRead, handled.has(s.timestamp), s.diagnosis && s.diagnosis.headline])]);
   const typing = document.activeElement &&
@@ -1886,7 +1898,7 @@ function verdictBlock(s, lead) {
   // grinder — a button there would be theatre.
   const sug = d.suggested;
   const act = sug ? `<button class="btn primary applyFix"
-      data-ts="${esc(s.timestamp)}">${esc(fixLabel(sug))}</button>` : "";
+      data-ts="${esc(s.timestamp)}">${esc(fixLabel(sug, doseFor(savedCoffees.find(x => x.id === s.coffeeId))))}</button>` : "";
   // Only the featured card can be filed away — the rest are already lines.
   const done = lead ? `<button class="btn doneShot" data-ts="${esc(s.timestamp)}">${
       sug ? "Not this time" : "Got it"}</button>` : "";
@@ -1898,11 +1910,15 @@ function verdictBlock(s, lead) {
       ${(act || done) ? `<div class="actrow">${act}${done}</div>` : ""}
     </div>`;
 }
-function fixLabel(sug) {
+// engine.DEFAULT_DOSE_GRAMS.
+const doseFor = c => (c && c.preferredDoseGrams) || 18;
+function fixLabel(sug, dose) {
   if (sug.temperature != null)
     return `Push ${sug.from && sug.from.temperature ? sug.from.temperature + "° → " : ""}${sug.temperature}°`;
-  if (sug.yieldGrams != null)
-    return `Push ${sug.from && sug.from.yieldGrams ? sug.from.yieldGrams + "g → " : ""}${sug.yieldGrams}g out`;
+  if (sug.yieldGrams != null) {
+    const r = g => ratio(Math.round(g), dose);   // rounded as the sheet rounds it
+    return `Push ${sug.from && sug.from.yieldGrams ? r(sug.from.yieldGrams) + " → " : ""}${r(sug.yieldGrams)}`;
+  }
   return "Push the change";
 }
 
@@ -2078,11 +2094,10 @@ function applyFix(s) {
   const c = savedCoffees.find(x => x.id === s.coffeeId);
   const had = (sug.from || {}).yieldGrams || (s.settings || {}).targetYieldGrams || s.yieldGrams || s.finalWeightGrams;
   const grams = g => Math.round(g) || null;
-  // All three, so nothing is typed and only the suggested one changes. 18 is
-  // engine.DEFAULT_DOSE_GRAMS.
+  // All three, so nothing is typed and only the suggested one changes.
   openPush(s.profileName, s.profileSource || "community",
            {temperature: sug.temperature || s.targetTemperatureC,
-            doseGrams: (c && c.preferredDoseGrams) || 18,
+            doseGrams: doseFor(c),
             yieldGrams: grams(sug.yieldGrams || had)},
            c ? {id: c.id, name: c.name, roaster: c.roaster || ""} : {name: s.coffeeName || "", roaster: ""});
   pushedFromShot = s.timestamp;   // after openPush, which clears it

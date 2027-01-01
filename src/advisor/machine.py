@@ -683,28 +683,34 @@ def describe_push(prepared: dict) -> str:
 def push_lines(prepared: dict) -> tuple[str, list[str]]:
     """`describe_push` for a screen: the action in a sentence, then each change once.
 
-    Changes are against the machine's copy. A new profile has none: the numbers
-    being sent are shown above.
+    Changes are against the machine's copy. A new profile has none. Dose and the
+    weight it stops at are always said, since the screen talks in ratios.
     """
     plan = prepared["plan"]
     if not prepared["boundsOk"] or plan is None:
         return describe_push(prepared), []
     host, name = prepared["host"], plan["name"]
+    params = prepared.get("params") or {}
+    dose, yield_g = params.get("doseGrams"), params.get("yieldGrams")
+    both = dose is not None and yield_g is not None
+    grams = f" {_fmt(dose)} g dose, stops at {_fmt(yield_g)} g in the cup." if both else ""
     if plan["action"] == "create":
-        return f"Adds '{name}' to {host} and selects it.", []
+        return f"Adds '{name}' to {host} and selects it.{grams}", []
     changes = plan["diff"]["structural"] + plan["diff"]["params"]
     action = (f"Replaces '{name}' on {host} and selects it." if plan["action"] == "replace" else
               f"Adds '{name}' to {host} beside '{plan['family'][-1]['name']}' and selects it.")
     # The diff names only what differs: say the rest of what goes, once.
-    params = prepared.get("params") or {}
     rest = [f"{_fmt(params[key])}{unit}" for word, key, unit in (
-                ("temp ", "temperature", "°C"), ("dose ", "doseGrams", "g in"),
-                ("yield ", "yieldGrams", "g out"))
+                ("temp ", "temperature", "°C"),
+                # Only one of the two: no sentence for it, so name it here.
+                *(() if both else (("dose ", "doseGrams", " g dose"), ("yield ", "yieldGrams", " g yield"))))
             if params.get(key) is not None
             and not any(c.startswith(word) for c in plan["diff"]["params"])]
     if rest:
         action += f" Sends {', '.join(rest)}."
-    return action, changes or ["no measurable change"]
+    if any(c.startswith("ratio ") for c in changes):
+        changes = [c for c in changes if not c.startswith(("dose ", "yield "))]
+    return action + grams, changes or ["no measurable change"]
 
 
 def push_prepared(prepared: dict) -> dict:

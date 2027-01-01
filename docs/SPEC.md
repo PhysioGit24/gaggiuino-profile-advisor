@@ -192,8 +192,9 @@ itself keeps only a flat list of names. `recommend profiles` prints the same;
 `recommend profiles --dedupe` tidies leftovers and deletes nothing without
 `--apply`.
 
-The web push sheet needs no typing: temperature, dose and yield are shown as text, and
-the boxes sit in a "Change the numbers" fold that opens when one is missing or out of
+The web push sheet needs no typing: temperature and ratio ("1:2.2" = yield / dose) are
+shown as text, the preview sentence names the dose and the weight it stops at, and
+the boxes (temperature, ratio, dose; yield = ratio x dose to 0.5 g) sit in a "Change the numbers" fold that opens when one is missing or out of
 range. A shot's fix button sends all three, changing only the suggested one (dose: the
 bean's preferred dose, else 18 g).
 
@@ -280,7 +281,7 @@ needs nothing.
 
 ### 3.6d Overriding the recommendation (`prefs.py`, engine Stage 2c)
 Three ways to disagree with the numbers, all landing on one step: editable
-temperature / dose / yield in the push modal (one-off, plus a "remember this for
+temperature / ratio / dose in the push modal (one-off, plus a "remember this for
 this bean" tick), values pinned to a coffee record, and standing offsets in
 Settings. The most specific instruction wins per field, and a pinned bean ignores
 the standing offset. Overrides are obeyed and never learned from — a standing
