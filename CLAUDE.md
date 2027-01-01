@@ -145,7 +145,9 @@ SSR line latched with no working temperature readout. Treat every write
 path with real caution:
 
 - **Never auto-push a profile to the live machine without an explicit
-  confirmation step.** Print the diff, ask, then push.
+  confirmation step.** Print the diff, ask, then push. Choosing a coffee may
+  *select* a profile already on the machine without one
+  (`machine.select_for_bean`, never during a shot); everything else confirms.
 - **Bounds-check before pushing.** Check the final firmware JSON
   (`validation.bounds_check_raw`), not only the normalized copy, which leaves
   values out. Both interfaces push through `machine.prepare_push` and

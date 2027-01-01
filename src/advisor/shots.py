@@ -423,6 +423,7 @@ def shot_summary(shot: dict[str, Any]) -> dict[str, Any]:
         # annotate_shot like every other added field, so the record layout is
         # untouched and an unlinked shot simply has None here.
         "roastReadingId": shot.get("roastReadingId"),
+        "settings": shot.get("settings"),
         "ring": ring_points(shot),
     }
 

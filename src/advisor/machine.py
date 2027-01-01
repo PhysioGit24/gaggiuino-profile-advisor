@@ -1,7 +1,9 @@
 """Machine write paths — pushing a recommended profile to the live Gaggiuino.
 
 Safety (see CLAUDE.md): every push is bounds-checked first, and callers must
-obtain an explicit confirmation before invoking `push_profile`. This module only
+obtain an explicit confirmation before invoking `push_profile`. The one exception is
+`select_for_bean`: choosing a coffee selects its profile when it is already on the
+machine, changing nothing on it. This module only
 imports/selects/deletes espresso profiles — never temperature setpoints, PID, or
 any other machine setting.
 
@@ -15,6 +17,8 @@ import json
 import logging
 import pathlib
 import re
+import threading
+import time
 
 import httpx
 
@@ -32,6 +36,8 @@ log = logging.getLogger(__name__)
 MAX_PROFILE_NAME_CHARS = 35
 
 _TIMEOUT = 8.0
+# One switch at a time: the machine stalls, and the later choice must be sent last.
+_SELECT_LOCK = threading.Lock()
 
 
 def profile_name_for(name: str, roaster: str = "", version: int = 1) -> str:
@@ -201,7 +207,8 @@ def fetch_profile_body(host: str, profile_id, client: "httpx.Client | None" = No
         return None
 
 
-def family_on_machine(host: str, base_name: str, data_dir: pathlib.Path | None = None) -> list[dict]:
+def family_on_machine(host: str, base_name: str, data_dir: pathlib.Path | None = None,
+                      profiles: list[dict] | None = None) -> list[dict]:
     """Every version of `base_name` on the machine, oldest version first.
 
     Each entry: {"id", "name", "version", "selected", "body"}. `body` is None when
@@ -210,7 +217,7 @@ def family_on_machine(host: str, base_name: str, data_dir: pathlib.Path | None =
     """
     base = split_version(base_name)[0]
     out = []
-    for p in list_profiles(host, data_dir):
+    for p in list_profiles(host, data_dir) if profiles is None else profiles:
         pbase, version = split_version(p["name"])
         if pbase != base:
             continue
@@ -405,6 +412,71 @@ def list_profiles(host: str, data_dir: pathlib.Path | None = None) -> list[dict]
     if cache and out:
         jsonfile.write(cache, out)
     return out
+
+
+def select_for_bean(host: str, data_dir: pathlib.Path, bean_name: str,
+                    source: str = "", name: str = "") -> dict:
+    """Make the bean's profile the machine's current one, if it is already there.
+
+    The one write that needs no confirm: it only selects, and never during a
+    shot. With a profile `name`, the version with the same phases as it. Returns
+    {"status", "message"}.
+    """
+    def said(status, message):
+        return {"status": status, "message": message}
+
+    def read(client):
+        resp = client.get("/api/system/status")
+        resp.raise_for_status()
+        frame = resp.json()
+        if isinstance(frame, list) and frame:
+            frame = frame[0]
+        if not isinstance(frame, dict):
+            raise ValueError("not a status")
+        return frame
+
+    sent = False
+    try:
+        with _SELECT_LOCK, httpx.Client(base_url=f"http://{host}", timeout=_TIMEOUT) as client:
+            now = read(client)
+            # No data_dir: a cached list must never decide what gets selected.
+            profiles = list_profiles(host)
+            if not profiles:
+                raise ValueError("no profile list")
+            family = family_on_machine(host, bean_name, profiles=profiles)
+            missing = f"'{bean_name}' isn't on the machine yet."
+            if family:
+                missing = f"This profile for {missing}"
+            raw = load_raw_profile(data_dir, source, name) if name else None
+            if raw:
+                unread = any(e["body"] is None for e in family)
+                family = [e for e in family
+                          if e["body"] and structural_key(e["body"]) == structural_key(raw)]
+                if unread and not family:
+                    raise ValueError("a version couldn't be read")
+            if not family:
+                return said("needsPush", missing)
+            chosen = None if raw else next((e for e in family if e["selected"]), None)
+            target = chosen or family[-1]
+            pid = str(target["id"])
+            done = said("selected", f"The machine is now on '{target['name']}'.")
+            if str(now.get("profileId")) == pid:
+                return done
+            now = read(client)   # the family took a while to read
+            if any(str(now.get(k)).lower() == "true" for k in ("brewActive", "brewSwitchState")):
+                return said("busy", "A shot is running, so the machine wasn't switched.")
+            sent = True
+            client.post(f"/api/profile-select/{pid}").raise_for_status()
+            for attempt in range(3):
+                if attempt:
+                    time.sleep(1)
+                if str(read(client).get("profileId")) == pid:
+                    return done
+    except (httpx.HTTPError, ValueError):
+        if not sent:
+            return said("offline", "The machine isn't answering, so it wasn't switched. "
+                                   "Choose the coffee again when it's on.")
+    return said("failed", "The machine didn't confirm the switch. Check its screen.")
 
 
 def check(profile: dict, body: dict | None = None) -> tuple[bool, str]:
@@ -611,31 +683,34 @@ def describe_push(prepared: dict) -> str:
 def push_lines(prepared: dict) -> tuple[str, list[str]]:
     """`describe_push` for a screen: the action in a sentence, then each change once.
 
-    Over a profile already there, the changes are against the machine's copy;
-    for a new one they are the numbers baked into the library's.
+    Changes are against the machine's copy. A new profile has none. Dose and the
+    weight it stops at are always said, since the screen talks in ratios.
     """
     plan = prepared["plan"]
     if not prepared["boundsOk"] or plan is None:
         return describe_push(prepared), []
     host, name = prepared["host"], plan["name"]
+    params = prepared.get("params") or {}
+    dose, yield_g = params.get("doseGrams"), params.get("yieldGrams")
+    both = dose is not None and yield_g is not None
+    grams = f" {_fmt(dose)} g dose, stops at {_fmt(yield_g)} g in the cup." if both else ""
     if plan["action"] == "create":
-        # "temp 93→93°C" is a number being sent, not a change: say it once.
-        changes = [re.sub(r"(\S+)→\1(?=[°g])", r"\1", c) for c in prepared["summary"].split(" · ")]
-        action = f"Adds '{name}' to {host} and selects it."
-    else:
-        changes = plan["diff"]["structural"] + plan["diff"]["params"]
-        action = (f"Replaces '{name}' on {host} and selects it." if plan["action"] == "replace" else
-                  f"Adds '{name}' to {host} beside '{plan['family'][-1]['name']}' and selects it.")
-        # The diff names only what differs: say the rest of what goes, once.
-        params = prepared.get("params") or {}
-        rest = [f"{_fmt(params[key])}{unit}" for word, key, unit in (
-                    ("temp ", "temperature", "°C"), ("dose ", "doseGrams", "g in"),
-                    ("yield ", "yieldGrams", "g out"))
-                if params.get(key) is not None
-                and not any(c.startswith(word) for c in plan["diff"]["params"])]
-        if rest:
-            action += f" Sends {', '.join(rest)}."
-    return action, changes or ["no measurable change"]
+        return f"Adds '{name}' to {host} and selects it.{grams}", []
+    changes = plan["diff"]["structural"] + plan["diff"]["params"]
+    action = (f"Replaces '{name}' on {host} and selects it." if plan["action"] == "replace" else
+              f"Adds '{name}' to {host} beside '{plan['family'][-1]['name']}' and selects it.")
+    # The diff names only what differs: say the rest of what goes, once.
+    rest = [f"{_fmt(params[key])}{unit}" for word, key, unit in (
+                ("temp ", "temperature", "°C"),
+                # Only one of the two: no sentence for it, so name it here.
+                *(() if both else (("dose ", "doseGrams", " g dose"), ("yield ", "yieldGrams", " g yield"))))
+            if params.get(key) is not None
+            and not any(c.startswith(word) for c in plan["diff"]["params"])]
+    if rest:
+        action += f" Sends {', '.join(rest)}."
+    if any(c.startswith("ratio ") for c in changes):
+        changes = [c for c in changes if not c.startswith(("dose ", "yield "))]
+    return action + grams, changes or ["no measurable change"]
 
 
 def push_prepared(prepared: dict) -> dict:
@@ -694,7 +769,7 @@ def push_profile(
             ),
         }
 
-    body, summary = build_push_body(raw, new_name, params)
+    body, _ = build_push_body(raw, new_name, params)
 
     # Bounds-check the FINAL body, every number in it, before sending anything.
     ok, msg = check(normalized, body)
@@ -762,7 +837,6 @@ def push_profile(
                     failed.append(str(pid))
 
         note = " (replaced the previous one)" if deleted else ""
-        detail = f" [{summary}]" if summary and summary != "no parameter changes" else ""
         warn = ""
         if failed:
             # Say it. A silently failed delete is how two profiles ended up with
@@ -772,11 +846,11 @@ def push_profile(
                     "or run `recommend profiles --dedupe`.")
         if selected:
             return {"status": "pushed",
-                    "message": f"Imported and selected '{new_name}' on {host}{note}.{detail}{warn}"}
+                    "message": f"Imported and selected '{new_name}' on {host}{note}.{warn}"}
         return {
             "status": "pushed",
             "message": (
-                f"Imported '{new_name}' on {host}{note}.{detail} Couldn't auto-select it — "
+                f"Imported '{new_name}' on {host}{note}. Couldn't auto-select it — "
                 f"select it on the machine touchscreen.{warn}"
             ),
         }

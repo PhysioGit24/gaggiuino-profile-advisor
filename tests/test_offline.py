@@ -179,7 +179,9 @@ def test_nothing_writes_to_the_machine_outside_push_profile():
         tree = ast.parse(path.read_text())
 
         # Which line ranges belong to the sanctioned writers.
-        sanctioned = {"push_profile", "delete_profile"}
+        # select_for_bean only makes a profile already on the machine the current
+        # one, which Eshed asked for without a second tap; it changes no profile.
+        sanctioned = {"push_profile", "delete_profile", "select_for_bean"}
         allowed = [
             (n.lineno, n.end_lineno)
             for n in ast.walk(tree)
@@ -205,6 +207,11 @@ def test_nothing_writes_to_the_machine_outside_push_profile():
 
     # And the write path stays small: exactly one place issues a delete.
     machine_src = (src_dir / "machine.py").read_text()
+    select = next(n for n in ast.walk(ast.parse(machine_src))
+                  if isinstance(n, ast.FunctionDef) and n.name == "select_for_bean")
+    sent = [ast.unparse(n.args[0]) for n in ast.walk(select)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in writes]
+    assert len(sent) == 1 and sent[0].startswith("f'/api/profile-select/"), sent
     deletes = [n for n in ast.walk(ast.parse(machine_src))
                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                and n.func.attr == "delete"]
@@ -889,6 +896,30 @@ def test_a_fix_for_one_bean_leaves_the_recommendation_alone():
     fix = js[js.index("function applyFix("):js.index("async function assignShot(")]
     for name in ("lastSavedId", "lastCoffeeName", "lastCoffeeRoaster"):
         assert name not in fix, f"applyFix must hand openPush its own bean, not touch {name}"
+
+
+def test_the_push_sheet_needs_no_typing():
+    from advisor import engine, web
+
+    assert shots.shot_summary({"settings": {"targetYieldGrams": 40}})["settings"] == {"targetYieldGrams": 40}
+    js = web._PAGE
+    fix = js[js.index("function applyFix("):js.index("async function assignShot(")]
+    # All three numbers, from the suggestion first and then from what the shot ran on.
+    for part in ("sug.temperature || s.targetTemperatureC", "targetYieldGrams || s.yieldGrams || s.finalWeightGrams",
+                 "sug.yieldGrams ||", "Math.round(", "(sug.from || {}).yieldGrams || (s.settings", "doseFor(c)"):
+        assert part in fix, part
+    # One dose for the button and the sheet.
+    assert f"preferredDoseGrams) || {engine.DEFAULT_DOSE_GRAMS:g}" in js and "fixLabel(sug, doseFor(" in js
+    # Ratios on screen: no grams in or out.
+    for gone in ('"g in"', '"g out"', "g out`", "g in /", 'id="ovrYield"'):
+        assert gone not in js, gone
+    push = js[js.index('id="pushSheet"'):js.index("<script>")]
+    order = [push.index(m) for m in ('id="pushNums"', 'id="modalWillDo"', 'id="modalChanges"',
+             'id="modalBounds"', 'id="ovrRemember"', 'id="modalConfirm"', 'id="modalCancel"', 'id="ovrFold"')]
+    assert order == sorted(order), order
+    fold = push[push.index('id="ovrFold"'):push.index("</details>")]
+    assert "Change the numbers" in fold and all(f'id="{i}"' in fold for i in ("ovrTemp", "ovrRatio", "ovrDose"))
+    assert "ovrRemember" not in fold
 
 
 def test_the_push_sheet_only_confirms_what_it_showed():
@@ -1750,12 +1781,19 @@ def test_the_push_preview_says_replace_or_new_version():
     assert machine.push_lines({**prepared, "boundsOk": False}) == ("Nothing will be sent.", [])
     # Over a profile already there, what the diff leaves out is still said, once.
     sending = {**prepared, "params": {"temperature": 93.0, "doseGrams": 18, "yieldGrams": 36}}
-    assert machine.push_lines(sending)[0].endswith("selects it. Sends 18g in, 36g out.")
+    assert machine.push_lines(sending)[0].endswith("selects it. 18 g dose, stops at 36 g in the cup.")
     same = {**sending, "plan": {**plan, "diff": {"params": [], "structural": []}}}
-    assert machine.push_lines(same)[0].endswith("Sends 93°C, 18g in, 36g out.")
+    assert machine.push_lines(same)[0].endswith("Sends 93°C. 18 g dose, stops at 36 g in the cup.")
+    # A ratio line says what moved; the grams are in the sentence.
+    moved = {**sending, "plan": {**plan, "diff": {"structural": [], "params": [
+        "temp 94→93°C", "yield 40→36g", "dose 17→18g", "ratio 1:2.4→1:2"]}}}
+    assert machine.push_lines(moved)[1] == ["temp 94→93°C", "ratio 1:2.4→1:2"]
     new = {**prepared, "summary": "temp 93→93°C · yield 36→38g",
            "plan": {**plan, "action": "create"}}
-    assert machine.push_lines(new)[1] == ["temp 93°C", "yield 36→38g"]
+    # A new profile has nothing on the machine to differ from.
+    assert machine.push_lines(new) == ("Adds 'Bean' to m and selects it.", [])
+    assert machine.push_lines({**new, "params": sending["params"]}) == (
+        "Adds 'Bean' to m and selects it. 18 g dose, stops at 36 g in the cup.", [])
     prepared["plan"] = {**plan, "action": "newVersion", "name": "Bean v2", "replaceIds": []}
     said = machine.describe_push(prepared)
     assert "Creates 'Bean v2'" in said and "Both stay on the machine" in said
@@ -2259,6 +2297,14 @@ def test_the_coffee_screens_are_wired_up():
         assert marker in page, marker
     # One photo at a time: the free key is rate limited.
     assert "bag.fields = await readBag(bag)" in page and "Promise.all" not in page
+
+
+def test_an_untouched_push_sheet_keeps_its_opening_yield():
+    from advisor import web
+
+    for line in ("const same = r === boxRatio(recommendedParams) && dose === (recommendedParams.doseGrams ?? null);",
+                 "yieldGrams: same ? recommendedParams.yieldGrams ?? null"):
+        assert line in web._PAGE, line
 
 
 def test_the_page_shows_what_gemini_read_in_a_taste_note():

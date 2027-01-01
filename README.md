@@ -20,7 +20,8 @@ database, minimal dependencies.
 problem, what was left out and why, and how it was built by directing AI agents.
 
 > ⚠️ **This drives a mains-voltage machine with a boiler.** Every write path is
-> bounds-checked, defaults to a dry run, and requires an explicit confirmation. It
+> bounds-checked, defaults to a dry run, and requires an explicit confirmation (the one
+> exception: choosing a coffee selects its profile if it is already on the machine). It
 > recommends and pushes *profiles only* — it never touches temperature setpoints,
 > PID tuning, or any other safety-relevant setting. Read [Safety](#safety) before
 > pointing it at a real machine. Unofficial; not affiliated with the Gaggiuino project.
@@ -43,7 +44,9 @@ problem, what was left out and why, and how it was built by directing AI agents.
 - **Pushes to the machine, done right.** Imports the profile **named after the
   coffee** (`Coffee · Roaster`) with the recommended temperature / yield / recipe
   baked in, replacing any previous same-named profile — behind a confirm + bounds
-  check.
+  check. The sheet shows temperature and ratio (1:2.2) already filled in.
+- **Follows the coffee you choose.** If that coffee's profile is already on the
+  machine, it is selected; nothing is added or changed, and never during a shot.
 - **Records your shots.** It captures the *actual* brew trace (pressure / flow /
   temperature / weight) live during the shot, tagged to the coffee and profile. No
   memory card needed; with one, shots it missed are fetched from it.
@@ -164,6 +167,8 @@ running when you pull one. (With a memory card in the machine, a missed shot is
 fetched later: see [Recording shots](#recording-shots).) **Set the active
 coffee before you pull** ("change" on the Brewing card, or "I'm brewing this" on a
 coffee's page), or the shot is filed as unassigned (you can file it afterwards, in Shots).
+Choosing it also switches the machine to its profile, if it is there; if not, "I'm
+brewing this" opens the push sheet.
 
 The brew switch is a toggle (`momentarySwitches: false`), so leaving it up holds
 `brewSwitchState` true and a shot would otherwise never end. So a shot ends on
@@ -250,7 +255,7 @@ playing with profiles, and the diagnosis re-runs against the right one.
 ```
 Measured    : 50g in 13.9s, first drop 2.2s, 4.27 g/s, peak 4 bar
 → Grind one step finer.   (high confidence)
-    · 50g out in 13.9s, first drop at 2.2s, averaging 4.27 g/s. The profile commands 2 ml/s.
+    · 1:2.8 (50g) in 13.9s, first drop at 2.2s, averaging 4.27 g/s. The profile commands 2 ml/s.
     · Pressure only reached 4 bar against the profile's 7 — the puck barely resisted.
     · Sour on a fast shot is under-extraction, which agrees with the timing.
 ```
@@ -367,7 +372,7 @@ and shows time, pressure and grams ("—" if there is no scale reading).
 
 **Grind advice is text; recipe changes get a button.** "Grind one step finer" is
 something you do at the grinder, so there's nothing to press. "Raise the
-temperature 1°C" is something the app can push, so it gets a `93° → 94°` button
+temperature 1°C" is something the app can push, so it gets a `93° → 94°` button (or `1:2.2 → 1:2` for a shorter ratio)
 which opens the usual preview-and-confirm. The asymmetry is deliberate and
 tested; a push button on a grind verdict would be theatre.
 
@@ -553,7 +558,8 @@ This tool talks to a real espresso machine. The guardrails, in order of importan
 
 - **Dry run by default.** A recommendation never contacts the machine. Pushing
   requires an explicit `--apply` (CLI) or a two-step confirm dialog (web) that shows
-  the exact profile and the before→after diff first.
+  the exact profile and the before→after diff first. The one write without a confirm
+  is selecting a profile already on the machine when you choose its coffee.
 - **Bounds-checked.** Any profile outside ~85–98 °C / 0–12 bar / 0–10 ml/s is
   rejected, not pushed — including the *final* values after the recommendation is
   baked in. A malformed community profile is a realistic failure mode, not a hypothetical.

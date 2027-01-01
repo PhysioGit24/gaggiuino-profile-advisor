@@ -169,6 +169,9 @@ the temperature) rests on craft consensus, not research. Secondary craft guides:
 [Bean Box](https://beanbox.com/blog/espresso-sour-bitter-watery-fix) (a tighter ratio
 for watery).
 
+**Bitter shortens the ratio first** (temperature only once the ratio is at 1:2 or less)
+rests on the same craft guides (Licata: smaller ratio for bitter), not research.
+
 ## Degassing and rest
 
 [Clive Coffee](https://clivecoffee.com/blogs/learn/is-your-coffee-too-fresh) ·
