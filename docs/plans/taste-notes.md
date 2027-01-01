@@ -65,15 +65,15 @@ Gemini in the CLI.
 ### 1. Thin and bitter together: less water, not cooler
 Files: `diagnose.py`, `tests/test_diagnose.py`, `docs/SPEC.md` 3.0, `docs/research-sources.md`
 
-- [ ] Test, on `_on_target()` with `BLOOMING`: "thin and harsh" gives `recipe_shorter` with a
+- [x] Test, on `_on_target()` with `BLOOMING`: "thin and harsh" gives `recipe_shorter` with a
   `suggested.yieldGrams` below the shot's yield. "bitter" alone still gives
   `recipe_cooler`; "thin" alone still gives `recipe_shorter`.
-- [ ] Test: "thin and harsh" on `_gusher()` still gives `grind_finer`, on `_choked()` still
+- [x] Test: "thin and harsh" on `_gusher()` still gives `grind_finer`, on `_choked()` still
   `grind_coarser`, on `_channeling()` still `distribution`.
-- [ ] In `diagnose()`, just before the bitter branch: `{"bitter", "thin"} <= taste` returns
+- [x] In `diagnose()`, just before the bitter branch: `{"bitter", "thin"} <= taste` returns
   `recipe_shorter`. Evidence: "Thin and bitter together: less water in the cup makes it
   stronger and leaves out the bitter end of the shot."
-- [ ] Record the rule in the spec, and its basis as craft consensus in the sources file.
+- [x] Record the rule in the spec, and its basis as craft consensus in the sources file.
 
 ### 2. Ask Gemini what a note means
 Files: `vision.py`, `tests/test_offline.py`

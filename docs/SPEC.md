@@ -76,6 +76,8 @@ its evidence, and an optional secondary. It runs on every shot as it is saved
 - **Sour *and* bitter together is channeling**, whatever the clock says — parts of
   the puck are under-extracted and parts over-extracted at once. Raising the
   temperature there trades one defect for the other; the verdict is distribution.
+- **Thin *and* bitter together means less water, not cooler.** On a shot the curve
+  has no quarrel with, a shorter ratio helps both; 1°C cooler does nothing for thin.
 - **Astringency is not bitterness.** It is tactile — polyphenols, excess fines,
   staleness — and wants coarser and fresher, not cooler. It has its own descriptor
   bucket, tested before `bitter`.

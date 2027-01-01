@@ -162,6 +162,13 @@ TDS (roughly 8–12 %). Going wider (1:2.5–1:3) buys extraction time and yield
 cost of body — which is what a hard-to-extract light roast wants. Ristretto is
 under-extraction with more concentration, not more extraction.
 
+**Thin and bitter together** (`diagnose.py` shortens the ratio rather than lowering
+the temperature) rests on craft consensus, not research. Secondary craft guides:
+[Bean Scene on Pete Licata's compass](https://www.beanscenemag.com.au/pete-licata-and-veneziano-release-coffee-brewing-compasses)
+(a smaller ratio for bitter or dry; read through search summaries only) and
+[Bean Box](https://beanbox.com/blog/espresso-sour-bitter-watery-fix) (a tighter ratio
+for watery).
+
 ## Degassing and rest
 
 [Clive Coffee](https://clivecoffee.com/blogs/learn/is-your-coffee-too-fresh) ·

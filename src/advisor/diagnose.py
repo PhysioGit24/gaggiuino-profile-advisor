@@ -625,6 +625,14 @@ def diagnose(
              "Still sour at a sensible flow rate, so it's extraction temperature, not grind."],
             secondary="If it's still sour next time, widen the ratio a little.",
         )
+    if {"bitter", "thin"} <= taste:
+        return result(
+            "recipe_shorter",
+            f"{lead} — try a shorter ratio.",
+            [_timing_line(facts, target),
+             "Thin and bitter together: less water in the cup makes it stronger and leaves "
+             "out the bitter end of the shot."],
+        )
     if "bitter" in taste:
         return result(
             "recipe_cooler",
