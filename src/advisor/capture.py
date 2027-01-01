@@ -821,6 +821,9 @@ class Watcher:
         self._lock = threading.Lock()
         self._online = False
         self._latest: dict[str, Any] | None = None
+        self._seen = 0.0  # when _latest arrived
+        self.connections = 0  # offline-to-online changes, so a brief drop isn't missed
+        self.saves = 0  # shots written, each a reason to check the card
         self._capturing = False
         self._last_shot: dict[str, Any] | None = None
         self._logged_keys = False
@@ -856,6 +859,16 @@ class Watcher:
             self._online = False
             self._last_error = None
             self._logged_keys = False
+
+    def idle(self) -> bool:
+        """Seen just now with nothing going on and every shot saved."""
+        with self._lock:
+            s = self._latest
+            if not self._online or s is None or self._capturing or self._unsaved:
+                return False
+            if time.monotonic() - self._seen > max(5.0, 3 * self.idle_interval):
+                return False
+        return not (s.get("steaming") or self._is_brewing(s))
 
     # ── UI-facing snapshot ──────────────────────────────────────────────────
     def snapshot(self) -> dict[str, Any]:
@@ -1090,8 +1103,9 @@ class Watcher:
 
         A full disk must not cost the shot, nor the thread that records the next.
         """
-        waiting, self._unsaved = self._unsaved, []
-        for coffee_id, shot in waiting:
+        # Not emptied until the writes are done: idle() reads it from another thread.
+        failed = []
+        for coffee_id, shot in list(self._unsaved):
             if "diagnosis" not in shot:
                 diagnose.attach(self.data_dir, shot, coffee_id)
             try:
@@ -1102,11 +1116,13 @@ class Watcher:
                     log.error("Couldn't save a shot (%s) — keeping it and trying again.", reason)
                 self._save_error = reason
                 self._save_retry_at = time.monotonic() + SAVE_RETRY_S
-                self._unsaved.append((coffee_id, shot))    # one bad file mustn't hold up the rest
+                failed.append((coffee_id, shot))    # one bad file mustn't hold up the rest
                 continue
             with self._lock:
                 self._last_shot = shots.shot_summary({**shot, "coffeeId": cid})
-        if not self._unsaved:
+                self.saves += 1
+        self._unsaved = failed
+        if not failed:
             self._save_error = None
 
     def _run(self) -> None:
@@ -1152,9 +1168,12 @@ class Watcher:
             if self._last_error is not None:
                 log.info("Connected to the machine at %s.", self.host)
             with self._lock:
+                if not self._online:
+                    self.connections += 1
                 self._online = True
                 self._last_error = None
                 self._latest = s
+                self._seen = time.monotonic()
             if not self._logged_keys:
                 self._logged_keys = True
                 log.info("Gaggiuino /api/system/status fields: %s", sorted(raw.keys()))

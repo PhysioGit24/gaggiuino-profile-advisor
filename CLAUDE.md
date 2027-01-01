@@ -89,7 +89,8 @@ src/advisor/        the package (entry point: cli.py:main → `recommend`)
   matching.py       scores every library profile 0–100 against what the coffee needs
   diagnose.py       Phase 2: captured shot + rating/notes → one next change
   pour.py           which part of a weight curve is coffee landing in the cup
-  card.py           read-only import of shots from the machine's memory card
+  card.py           read-only import of shots from the machine's memory card;
+                    `serve` runs it by itself to fill gaps in live capture
   calibrate.py      bounded constants learned from rated shots (see the exception below)
   generate.py       builds a profile for a bean, offered beside the library's
   machine.py        the ONLY machine write path (profile push); bounds-checked
@@ -125,8 +126,9 @@ run, serve, launch  shell shortcuts around .venv/bin/recommend
   `POST /api/profile`. Writing shots is unsupported upstream on purpose; don't
   attempt it.
 - Shots come from `capture.py`, so the server has to be running when they are
-  pulled. A memory card was added in Dec 2026; `card.py` can import from it but
-  is not yet confirmed on the real machine. The weight is a Bluetooth scale's
+  pulled. A memory card was added in Dec 2026 and confirmed readable on the real
+  machine on 2026-12-31; `card.AutoImport` fetches missed shots from it
+  automatically, one at a time and gently. The weight is a Bluetooth scale's
   raw reading: it includes the cup and the tare, so use `pour.py`, never the
   highest value. Pressure/temperature come
   from `GET /api/system/status`; weight and flow only from the `/ws` websocket
@@ -158,7 +160,7 @@ path with real caution:
   extension later. (The smart plug switches the wall socket only, and
   auto-cuts after 45 min idle; the browser's status poll must not count as
   activity.)
-- Read-only tools (`probe`, `wsprobe`, `capture`, `import-shots`) must stay GET-only / send
+- Read-only tools (`probe`, `wsprobe`, `capture`, `import-shots`, the automatic card import) must stay GET-only / send
   nothing.
 - The web server has no login. Every POST and every `/api/` GET goes through `web.refusal()`, which
   rejects requests from other websites; don't add a command on GET.
