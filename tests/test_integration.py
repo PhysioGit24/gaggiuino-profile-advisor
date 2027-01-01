@@ -1126,7 +1126,7 @@ def test_only_a_power_on_counts_as_one():
     assert not boots("35", 440.0), "once per power-on"
     assert not boots("300", 441.0, host="b"), "another address, on a while"
     assert not boots("200", 442.0, host="c"), "lower, but another address"
-    assert not boots(None, 443.0, host="d") and not boots("800", 444.0, host="d")
+    assert not boots(None, 443.0, host="d") and not boots("150", 444.0, host="d")
     assert boots("60", 445.0, host="e"), "another address, just turned on"
 
     first = capture.Watcher(pathlib.Path(tempfile.mkdtemp()), "a", on_boot=booted.release)
