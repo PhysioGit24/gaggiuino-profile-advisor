@@ -23,7 +23,9 @@ cup. When that can't be read it says so rather than falling back on the average.
 never how it *tasted*, and the two diverge exactly where it matters: a slow shot
 that tastes sour is channeling, a slow shot that tastes bitter is too fine.
 Identical traces, opposite advice. So taste words are mined from the shot's
-notes; with none, the diagnosis stays on flow and says so rather than guessing.
+notes, or, when the word list finds none, taken from Gemini's stored reading of
+that note (`taste_of`). With neither, the diagnosis stays on flow and says so
+rather than guessing.
 
 **A shot you liked needs no fixing.** Rated 4 or 5 with no complaint in the
 notes, it is left alone whatever the clock or the curve say.

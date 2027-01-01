@@ -17,8 +17,9 @@ once more, two seconds later, on a lighter model (or the one you set).
 A taste note the word list can't read (any wording, any language) always goes to
 Gemini, whichever provider reads photos, and always to the lighter model: measured
 on 1 Jan 2027 it answers in about 1 s against 5-13 s, has its own free quota and
-read invented test notes correctly. GAGGIUINO_VISION_MODEL doesn't apply. Only the note's text is sent, and the
-answer is held to a fixed list of tastes: Gemini translates, `diagnose` decides.
+read invented test notes correctly. GAGGIUINO_VISION_MODEL doesn't apply. Only the
+note's text is sent, and the answer is held to a fixed list of tastes: Gemini
+translates, `diagnose` decides.
 
 Only httpx is used (already a dependency) — no vendor SDKs.
 """

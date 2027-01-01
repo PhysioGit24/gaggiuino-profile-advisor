@@ -57,7 +57,8 @@ Machine address resolution: `--host` / `--machine-host` flag, then
 Other env vars: `GPA_ALLOWED_HOSTS` (extra names the web UI may be reached by),
 `GPA_TZ` (shot timestamps; default `Asia/Jerusalem`),
 `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`, `GAGGIUINO_VISION_PROVIDER`,
-`GAGGIUINO_VISION_MODEL` (bag-photo reading only). The systemd service reads
+`GAGGIUINO_VISION_MODEL` (these are for bag-photo reading; `GEMINI_API_KEY` also
+reads taste notes, and the model override doesn't apply there). The systemd service reads
 keys from `~/.config/gaggiuino-advisor.env`, not the shell.
 
 ## Test

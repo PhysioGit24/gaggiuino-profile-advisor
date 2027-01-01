@@ -73,6 +73,12 @@ its evidence, and an optional secondary. It runs on every shot as it is saved
 - Taste words mined from the shot's notes decide direction where the curve can't:
   sour+fast → finer, bitter+slow → coarser, sour+slow → channeling. With no taste
   signal it stays on flow and says so.
+- A note those words can't read (other wording, another language) goes to Gemini from
+  the web app when `GEMINI_API_KEY` is set: note text only, always
+  `gemini-3.5-flash-lite`. It returns labels from a fixed list (`sour`, `bitter`,
+  `astringent`, `thin`, `flat`, `stale`, `good`) that the same rules use, and the app
+  shows "I read this as: …". Without a key, or if the call fails, the note is saved and
+  the advice doesn't use it.
 - **Sour *and* bitter together is channeling**, whatever the clock says — parts of
   the puck are under-extracted and parts over-extracted at once. Raising the
   temperature there trades one defect for the other; the verdict is distribution.
@@ -318,7 +324,7 @@ numbers and stay there", not "forget" (they would be recomputed at once).
 | `data/coffees/<slug>.json` | `coffee.schema.json` (superset; roast date optional for stored beans) | Bean identity; one per coffee. |
 | `data/profiles/{stock,community}/<name>.json` | `profile.schema.json` | Normalized, for the recommender. |
 | `data/profiles/_raw/<source>/<name>.json` | firmware format | Original JSON, for faithful push. |
-| `data/shots/<coffeeId>.json` | — | `{coffeeId, shots:[{timestamp, profileName, profileSource, durationSeconds, finalWeightGrams, peakPressureBar, trace, settings}]}`, plus optional `rating`, `notes`, `yieldGrams`, `grindSetting`, `grindSource`, `verdict`, `comparedTo`, `diagnosis`. |
+| `data/shots/<coffeeId>.json` | — | `{coffeeId, shots:[{timestamp, profileName, profileSource, durationSeconds, finalWeightGrams, peakPressureBar, trace, settings}]}`, plus optional `rating`, `notes`, `yieldGrams`, `grindSetting`, `grindSource`, `verdict`, `comparedTo`, `diagnosis`, `tasteRead` (`{note, tastes}`: Gemini's reading, used only while `note` matches `notes`). |
 | `data/state/verdicts.json` | — | Written by `export-verdicts`: `{pairs, counts}`. |
 | `data/state/active_coffee.json` | — | Which coffee the next shot is tagged to. |
 

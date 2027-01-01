@@ -370,6 +370,10 @@ number was typed or carried over. All are optional: a shot without them is simpl
 unanswered. The check and the write share one `jsonfile.lock`, so a shot landing in
 between can't change what an answer refers to.
 
+`tasteRead` (`{note, tastes}`) is Gemini's reading of a note the word list can't read.
+It counts only while `note` equals the shot's current note, and an empty `tastes` is
+kept too, so the same note isn't sent twice.
+
 The automatic card import (`card.AutoImport`) keeps `lastId`, which never passes a
 shot it hasn't read unless that shot was deleted or in an unknown format, and
 `claimed`, the times of the last 20 records already matched to a card shot, so a
