@@ -85,6 +85,10 @@ its evidence, and an optional secondary. It runs on every shot as it is saved
   temperature there trades one defect for the other; the verdict is distribution.
 - **Thin *and* bitter together means less water, not cooler.** On a shot the curve
   has no quarrel with, a shorter ratio helps both; 1°C cooler does nothing for thin.
+- **Bitter shortens the ratio before it touches the temperature.** On a normally timed
+  shot the new yield is 0.9 x the smaller of poured and target, never under 2 x dose. If
+  that takes off less than 0.5 g, the ratio is already short: 1°C cooler. Dose is the
+  bean's preferred dose, else 18 g, and the timing line is written in ratios.
 - **Astringency is not bitterness.** It is tactile — polyphenols, excess fines,
   staleness — and wants coarser and fresher, not cooler. It has its own descriptor
   bucket, tested before `bitter`.

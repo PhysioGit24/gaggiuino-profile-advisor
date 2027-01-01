@@ -443,10 +443,14 @@ def diagnose(
     qualify a verdict — a blend cannot be evenly extracted by any one profile,
     and a bag two months old explains an astringency the grinder can't fix.
     """
+    from advisor import engine    # imported here: engine reads the shot log
+
     facts = summarize(shot, profile)
     taste = taste_of(shot)
     history = history or []
     coffee = coffee or {}
+    # The bean's dose, not the profile author's: every ratio below is against it.
+    facts["doseGrams"] = coffee.get("preferredDoseGrams") or engine.DEFAULT_DOSE_GRAMS
     target = target_yield_grams or facts["authoredYieldGrams"]
     days = _days_off_roast(coffee)
     th = thresholds(data_dir)
@@ -470,7 +474,7 @@ def diagnose(
         # change is something you do at the grinder — offering a push button for
         # it would be theatre, and would invite pushing when the real fix is
         # mechanical. See _suggested_params.
-        suggested = _suggested_params(change, shot, facts)
+        suggested = _suggested_params(change, shot, facts, taste)
         if suggested:
             out["suggested"] = suggested
         return out
@@ -645,13 +649,20 @@ def diagnose(
              "out the bitter end of the shot."],
         )
     if "bitter" in taste:
+        base = _shorter_base(shot, facts)
+        if base - _shorter_yield(base, facts, taste) >= 0.5:
+            return result(
+                "recipe_shorter",
+                f"{lead} — try a shorter ratio.",
+                [_timing_line(facts, target),
+                 "Bitter usually goes with a longer ratio, so shorten it before touching "
+                 "the temperature."],
+                secondary="If it's still bitter next time, drop the temperature 1°C.",
+            )
         return result(
             "recipe_cooler",
             f"{lead} — drop the temperature 1°C instead.",
-            [_timing_line(facts, target),
-             "Bitter, so try extraction temperature." if unknown else
-             "Bitter at a sensible flow rate points at temperature, not grind."],
-            secondary="A shorter ratio would also pull it back.",
+            [_timing_line(facts, target), "Bitter at an already short ratio, so it's temperature."],
         )
     if "thin" in taste:
         return result(
@@ -762,7 +773,12 @@ def _is_slow(facts: dict[str, Any], target: float | None, th: dict | None = None
 
 
 def _timing_line(facts: dict[str, Any], target: float | None) -> str:
-    bits = [f"{facts['yieldGrams']:g}g out in {facts['durationSeconds']:g}s"]
+    dose = facts["doseGrams"]
+
+    def in_ratio(grams: float) -> str:
+        return f"1:{round(grams / dose, 1):g} ({grams:g}g)"
+
+    bits = [f"{in_ratio(facts['yieldGrams'])} in {facts['durationSeconds']:g}s"]
     if facts["firstDropSeconds"] is not None:
         bits.append(f"first drop at {facts['firstDropSeconds']:g}s")
     # Say the basis out loud when it differs from the total, because it is what
@@ -773,7 +789,7 @@ def _timing_line(facts: dict[str, Any], target: float | None) -> str:
         bits.append(f"averaging {facts['avgFlowGs']:g} g/s")
     line = ", ".join(bits) + "."
     if target:
-        line += f" Target was {target:g}g."
+        line += f" Target was {in_ratio(target)}."
     # A stepped profile's average includes its soak, so don't set it beside the ramp's rate.
     if facts.get("commandedFlowMlS") and not facts.get("curve"):
         line += f" The profile commands {facts['commandedFlowMlS']:g} ml/s."
@@ -817,8 +833,21 @@ TEMPERATURE_STEP_C = 1.0
 SHORTER_RATIO_FACTOR = 0.9
 
 
-def _suggested_params(change: str | None, shot: dict[str, Any],
-                      facts: dict[str, Any]) -> dict[str, Any] | None:
+def _shorter_base(shot: dict[str, Any], facts: dict[str, Any]) -> float:
+    """What a shorter shot is shorter than: the poured yield, or the target if less."""
+    # A shot that ran past its target must not raise it.
+    target = (shot.get("settings") or {}).get("targetYieldGrams") or facts.get("authoredYieldGrams")
+    return min(facts["yieldGrams"], target) if target else facts["yieldGrams"]
+
+
+def _shorter_yield(base: float, facts: dict[str, Any], taste: set[str]) -> float:
+    shorter = round(base * SHORTER_RATIO_FACTOR, 1)
+    # Bitter alone stops at 1:2; thin wants less water however short it already is.
+    return shorter if "thin" in taste else max(shorter, 2 * facts["doseGrams"])
+
+
+def _suggested_params(change: str | None, shot: dict[str, Any], facts: dict[str, Any],
+                      taste: set[str]) -> dict[str, Any] | None:
     """Concrete parameters for an actionable verdict, or None.
 
     Returns the shape /api/apply already accepts, so the push flow (dry-run
@@ -838,14 +867,7 @@ def _suggested_params(change: str | None, shot: dict[str, Any],
         return {"temperature": target, "from": {"temperature": current}}
 
     # recipe_shorter: pull the same dose to less water.
-    yield_g = facts.get("yieldGrams")
-    if not yield_g:
+    if not facts.get("yieldGrams"):
         return None
-    # A shot that ran past its target must not raise it.
-    target = (shot.get("settings") or {}).get("targetYieldGrams") or facts.get("authoredYieldGrams")
-    if target:
-        yield_g = min(yield_g, target)
-    return {
-        "yieldGrams": round(yield_g * SHORTER_RATIO_FACTOR, 1),
-        "from": {"yieldGrams": yield_g},
-    }
+    base = _shorter_base(shot, facts)
+    return {"yieldGrams": _shorter_yield(base, facts, taste), "from": {"yieldGrams": base}}

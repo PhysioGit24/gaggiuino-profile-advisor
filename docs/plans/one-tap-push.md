@@ -83,17 +83,17 @@ Not the profile author's dose in `settings.doseGrams`. Ratio = yield / dose, wri
 ### 4. Bitter: ratio first, temperature second
 Files: `diagnose.py`, `tests/test_diagnose.py`, `docs/SPEC.md` 3.0, `docs/research-sources.md`
 
-- [ ] Base = the smaller of poured yield and target (as `recipe_shorter` has it). On a
+- [x] Base = the smaller of poured yield and target (as `recipe_shorter` has it). On a
   normally timed shot tasting bitter, without thin: new yield = the larger of 0.9 x base and
   2 x dose. At least 0.5 g under base: `recipe_shorter` with that yield, evidence "Bitter
   usually goes with a longer ratio, so shorten it before touching the temperature.",
   secondary "If it's still bitter next time, drop the temperature 1°C.". Otherwise
   `recipe_cooler`, evidence "Bitter at an already short ratio, so it's temperature.", no
   secondary. Thin, and thin with bitter, keep 0.9 x base with no floor.
-- [ ] Tests: 40 g target, 18 g dose, "bitter, a little ashy": shorter, 40 to 36 g. 36 g target:
+- [x] Tests: 40 g target, 18 g dose, "bitter, a little ashy": shorter, 40 to 36 g. 36 g target:
   cooler. A bean with a 20 g dose and 40 g target: cooler. Sour, astringent, fast, slow
   and channeling answers unchanged.
-- [ ] `_timing_line`: "1:2.2 (40.2g) in 31.6s, ... Target was 1:2.2 (40g)."
+- [x] `_timing_line`: "1:2.2 (40.2g) in 31.6s, ... Target was 1:2.2 (40g)."
 
 ### 5. Ratios on screen
 Files: `web.py`, `machine.py`, `tests/test_offline.py`

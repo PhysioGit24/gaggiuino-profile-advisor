@@ -255,7 +255,7 @@ playing with profiles, and the diagnosis re-runs against the right one.
 ```
 Measured    : 50g in 13.9s, first drop 2.2s, 4.27 g/s, peak 4 bar
 → Grind one step finer.   (high confidence)
-    · 50g out in 13.9s, first drop at 2.2s, averaging 4.27 g/s. The profile commands 2 ml/s.
+    · 1:2.8 (50g) in 13.9s, first drop at 2.2s, averaging 4.27 g/s. The profile commands 2 ml/s.
     · Pressure only reached 4 bar against the profile's 7 — the puck barely resisted.
     · Sour on a fast shot is under-extraction, which agrees with the timing.
 ```

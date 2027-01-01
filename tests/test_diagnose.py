@@ -211,7 +211,8 @@ def test_only_recipe_verdicts_get_pushable_parameters():
     assert hot["suggested"]["temperature"] == 94.0
     assert hot["suggested"]["from"]["temperature"] == 93.0
 
-    cool = diagnose.diagnose({**on_target, "notes": "bitter"}, BLOOMING, target_yield_grams=45.0)
+    cool = diagnose.diagnose({**on_target, "notes": "bitter", "settings": {"targetYieldGrams": 36}},
+                             BLOOMING, target_yield_grams=45.0)
     assert cool["suggested"]["temperature"] == 92.0
 
     thin = diagnose.diagnose({**on_target, "notes": "thin"}, BLOOMING, target_yield_grams=45.0)
@@ -531,6 +532,30 @@ def test_a_shorter_shot_never_raises_the_target():
         _, s = suggested(target)
         base = min(poured, target or authored or poured)
         assert s == {"yieldGrams": round(base * 0.9, 1), "from": {"yieldGrams": base}}, (target, s)
+
+
+def test_bitter_shortens_the_ratio_first_and_cools_only_when_it_is_short():
+    def judged(target, coffee=None, notes="bitter, a little ashy"):
+        shot = {**_on_target(), "notes": notes, "targetTemperatureC": 92.0,
+                "settings": {"targetYieldGrams": target}}
+        return diagnose.diagnose(shot, BLOOMING, target_yield_grams=target, coffee=coffee)
+
+    d = judged(40)
+    assert d["change"] == "recipe_shorter", d["headline"]
+    assert d["suggested"] == {"yieldGrams": 36.0, "from": {"yieldGrams": 40}}
+    assert "Bitter usually goes with a longer ratio, so shorten it before touching the temperature." in d["evidence"]
+    assert d["secondary"] == "If it's still bitter next time, drop the temperature 1°C."
+    assert d["evidence"][0].startswith("1:2.6 (46.9g) in 31.9s")
+    assert "Target was 1:2.2 (40g)." in d["evidence"][0]
+
+    for short in (judged(36), judged(40, {"preferredDoseGrams": 20})):
+        assert short["change"] == "recipe_cooler", short["headline"]
+        assert short["suggested"]["temperature"] == 91.0
+        assert "Bitter at an already short ratio, so it's temperature." in short["evidence"]
+        assert not short["secondary"]
+    assert "Target was 1:2 (40g)." in judged(40, {"preferredDoseGrams": 20})["evidence"][0]
+    # Thin has no floor.
+    assert judged(36, notes="thin and bitter")["suggested"]["yieldGrams"] == 32.4
 
 
 def test_thin_and_bitter_does_not_outrank_the_curve():
