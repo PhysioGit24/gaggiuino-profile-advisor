@@ -1,7 +1,9 @@
 """Machine write paths — pushing a recommended profile to the live Gaggiuino.
 
 Safety (see CLAUDE.md): every push is bounds-checked first, and callers must
-obtain an explicit confirmation before invoking `push_profile`. This module only
+obtain an explicit confirmation before invoking `push_profile`. The one exception is
+`select_for_bean`: choosing a coffee selects its profile when it is already on the
+machine, changing nothing on it. This module only
 imports/selects/deletes espresso profiles — never temperature setpoints, PID, or
 any other machine setting.
 

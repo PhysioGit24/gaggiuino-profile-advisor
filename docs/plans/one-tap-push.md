@@ -65,8 +65,8 @@ Files: `machine.py`, `web.py`, `tests/test_integration.py`, `tests/test_offline.
   picks the one with the chosen phases; a shot running; machine off; clearing.
 
 ### 3. Check and document
-- [ ] Phone check at 390x844 against the mock: the fix button to "Confirm push" with no typing;
+- [x] Phone check at 390x844 against the mock: the fix button to "Confirm push" with no typing;
   "I'm brewing this" for a coffee already on the machine and for a new one.
-- [ ] README, SPEC (routes, push sheet), `machine.py` docstring, and the safety section of
+- [x] README, SPEC (routes, push sheet), `machine.py` docstring, and the safety section of
   CLAUDE.md: choosing a coffee selects an existing profile, everything else still confirms.
 - [ ] Code review, fixes, pull request.

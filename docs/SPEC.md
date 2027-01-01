@@ -24,7 +24,8 @@ rather than memory.
 
 **Design tenets:** deterministic and offline at recommendation time; every output
 carries a rationale; plain JSON on disk, no database; minimal dependencies; and every
-machine write is safe-by-default (dry run, bounds-checked, confirmed).
+machine write is safe-by-default (dry run, bounds-checked, confirmed; choosing a
+coffee only selects a profile already on the machine).
 
 ---
 
@@ -186,6 +187,16 @@ lists each family with the difference between its versions, since the machine
 itself keeps only a flat list of names. `recommend profiles` prints the same;
 `recommend profiles --dedupe` tidies leftovers and deletes nothing without
 `--apply`.
+
+The web push sheet needs no typing: temperature, dose and yield are shown as text, and
+the boxes sit in a "Change the numbers" fold that opens when one is missing or out of
+range. A shot's fix button sends all three, changing only the suggested one (dose: the
+bean's preferred dose, else 18 g).
+
+`POST /api/active-coffee` saves the choice and then calls `machine.select_for_bean`,
+returning its `{status, message}` as `machine`: `selected`, `needsPush`, `busy` (a shot
+is running), `offline` or `failed`. It only ever POSTs `/api/profile-select/<id>`, with no
+confirm. Clearing the coffee sends nothing.
 
 ### 3.5 Shot capture (`capture.py`, `shots.py`)
 A background watcher (started by the web server) polls `GET /api/system/status`,
@@ -363,6 +374,7 @@ encodes these assumptions so a mismatch is a small, isolated fix.
    explicit `--apply` / a two-step confirm showing the exact profile + diff.
 2. **Bounds check** — reject profiles outside 85–98 °C, 0–12 bar, 0–10 ml/s, on both
    the normalized profile and the final overridden values.
+   The exception: choosing a coffee selects its existing profile without one.
 3. **Profiles only** — import/select/delete profiles; never any other machine setting.
 4. **Reads are read-only** — capture polls `GET` only.
 5. **LAN exposure is opt-in** — localhost by default; `./launch` binds `0.0.0.0` and
