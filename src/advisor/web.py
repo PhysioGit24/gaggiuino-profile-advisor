@@ -328,6 +328,8 @@ _PAGE = """<!doctype html>
   .sheet h3 { margin:0 0 4px; font-size:17px; }
   #modalChanges { margin:0 0 10px; padding-inline-start:18px; text-align:left; }
   #modalChanges:empty { display:none; }
+  #pushNums { font-size:20px; font-weight:700; }
+  #pushNums div { margin:2px 0; }
   pre { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:11px;
     overflow:auto; font-size:11.5px; max-height:230px; margin:10px 0; }
   @media (prefers-reduced-motion:reduce) {
@@ -543,6 +545,18 @@ _PAGE = """<!doctype html>
 
 <div class="sheet" id="pushSheet"><div role="dialog" aria-modal="true" aria-labelledby="pushSheetTitle" tabindex="-1">
   <h3 id="pushSheetTitle">Push to the machine?</h3>
+  <p id="pushNums" dir="ltr"></p>
+  <p id="modalWillDo"></p>
+  <ul id="modalChanges" dir="ltr"></ul>
+  <p id="modalBounds" role="status"></p>
+  <label class="ovrRemember"><input type="checkbox" id="ovrRemember">
+    Remember these for this bean</label>
+  <div class="err" id="ovrErr"></div>
+  <div style="display:flex; flex-direction:column; gap:8px">
+    <button class="btn primary" id="modalConfirm">Confirm push</button>
+    <button class="btn" id="modalCancel">Cancel</button>
+  </div>
+  <details class="more" id="ovrFold"><summary>Change the numbers</summary>
   <div class="ovr">
     <div class="ovrf"><label for="ovrTemp">Temperature °C</label>
       <input id="ovrTemp" type="number" step="0.5" inputmode="decimal">
@@ -554,17 +568,8 @@ _PAGE = """<!doctype html>
       <input id="ovrYield" type="number" step="0.5" inputmode="decimal">
       <span class="was" id="wasYield"></span></div>
   </div>
-  <div class="err" id="ovrErr"></div>
-  <label class="ovrRemember"><input type="checkbox" id="ovrRemember">
-    Remember these for this bean</label>
-  <p id="modalWillDo"></p>
-  <ul id="modalChanges" dir="ltr"></ul>
-  <p id="modalBounds" role="status"></p>
+  </details>
   <details class="more"><summary>Raw JSON</summary><pre id="modalProfile" dir="ltr"></pre></details>
-  <div style="display:flex; gap:8px">
-    <button class="btn primary" id="modalConfirm">Confirm push</button>
-    <button class="btn" id="modalCancel">Cancel</button>
-  </div>
   <div id="modalResult"></div>
 </div></div>
 
@@ -1167,6 +1172,8 @@ function genPane(g, chips) {
 let pushedFromShot = null;
 // What the engine recommended, so the modal can show what you're departing from.
 let recommendedParams = {};
+// What the shot being fixed ran on.
+let pushWas = {};
 
 // The safe range from CLAUDE.md, enforced again server-side before anything is
 // sent. Checking here too is courtesy, not security: it tells you before you
@@ -1198,6 +1205,13 @@ function checkOverrides() {
     const was = {ovrTemp:"wasTemp", ovrDose:"wasDose", ovrYield:"wasYield"}[id];
     $(was).textContent = changed ? `recommended ${recommendedParams[key]}` : "";
   }
+  $("pushNums").innerHTML = [["temperature", "°C", "temperature"], ["doseGrams", "g in", "dose"],
+                             ["yieldGrams", "g out", "yield"]].map(([key, unit, word]) => {
+    const was = pushWas[key] ?? recommendedParams[key];
+    return `<div>${p[key] === null ? "the profile's " + word
+      : esc(`${p[key]} ${unit}` + (was != null && was !== p[key] ? `, was ${was}` : ""))}</div>`;
+  }).join("");
+  if (problems.length || Object.values(p).includes(null)) $("ovrFold").open = true;
   $("ovrErr").textContent = problems.length ? problems.join(" · ") : "";
   // Only what the preview on screen described can be confirmed.
   $("modalConfirm").disabled = problems.length > 0 || previewed !== pushBody();
@@ -1225,6 +1239,8 @@ async function openPush(name, source, params, bean) {
   previewed = null;
   pending = {name, source, coffeeName: bean.name, coffeeRoaster: bean.roaster, ...(params||{})};
   recommendedParams = {...(params || {})};
+  pushWas = {};
+  $("ovrFold").open = false;
   $("ovrTemp").value = params && params.temperature != null ? params.temperature : "";
   $("ovrDose").value = params && params.doseGrams != null ? params.doseGrams : "";
   $("ovrYield").value = params && params.yieldGrams != null ? params.yieldGrams : "";
@@ -2034,10 +2050,18 @@ function applyFix(s) {
   // The bean's full name, so the fix replaces its profile instead of adding one
   // that has lost the roaster.
   const c = savedCoffees.find(x => x.id === s.coffeeId);
+  const had = (s.settings || {}).targetYieldGrams || s.yieldGrams || s.finalWeightGrams;
+  const grams = g => Math.round(g) || null;
+  // All three, so nothing is typed and only the suggested one changes. 18 is
+  // engine.DEFAULT_DOSE_GRAMS.
   openPush(s.profileName, s.profileSource || "community",
-           {temperature: sug.temperature, yieldGrams: sug.yieldGrams},
+           {temperature: sug.temperature || s.targetTemperatureC,
+            doseGrams: (c && c.preferredDoseGrams) || 18,
+            yieldGrams: grams(sug.yieldGrams || had)},
            c ? {id: c.id, name: c.name, roaster: c.roaster || ""} : {name: s.coffeeName || "", roaster: ""});
   pushedFromShot = s.timestamp;   // after openPush, which clears it
+  pushWas = {temperature: s.targetTemperatureC, yieldGrams: grams(had)};
+  checkOverrides();
 }
 
 async function assignShot(ts, id) {

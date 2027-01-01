@@ -891,6 +891,25 @@ def test_a_fix_for_one_bean_leaves_the_recommendation_alone():
         assert name not in fix, f"applyFix must hand openPush its own bean, not touch {name}"
 
 
+def test_the_push_sheet_needs_no_typing():
+    from advisor import engine, web
+
+    assert shots.shot_summary({"settings": {"targetYieldGrams": 40}})["settings"] == {"targetYieldGrams": 40}
+    js = web._PAGE
+    fix = js[js.index("function applyFix("):js.index("async function assignShot(")]
+    # All three numbers, from the suggestion first and then from what the shot ran on.
+    for part in ("sug.temperature || s.targetTemperatureC", "targetYieldGrams || s.yieldGrams || s.finalWeightGrams",
+                 "sug.yieldGrams ||", "Math.round(", f"preferredDoseGrams) || {engine.DEFAULT_DOSE_GRAMS:g}"):
+        assert part in fix, part
+    push = js[js.index('id="pushSheet"'):js.index("<script>")]
+    order = [push.index(m) for m in ('id="pushNums"', 'id="modalWillDo"', 'id="modalChanges"',
+             'id="modalBounds"', 'id="ovrRemember"', 'id="modalConfirm"', 'id="modalCancel"', 'id="ovrFold"')]
+    assert order == sorted(order), order
+    fold = push[push.index('id="ovrFold"'):push.index("</details>")]
+    assert "Change the numbers" in fold and all(f'id="{i}"' in fold for i in ("ovrTemp", "ovrDose", "ovrYield"))
+    assert "ovrRemember" not in fold
+
+
 def test_the_push_sheet_only_confirms_what_it_showed():
     from advisor import web
 

@@ -22,13 +22,13 @@
 ### 1. The push sheet needs no typing
 Files: `web.py`, `shots.py`, `tests/test_offline.py`
 
-- [ ] `shot_summary` includes `settings`.
-- [ ] `applyFix` always sends all three numbers, changing one thing only:
+- [x] `shot_summary` includes `settings`.
+- [x] `applyFix` always sends all three numbers, changing one thing only:
   temperature = suggested, else the shot's `targetTemperatureC`;
   yield = suggested, else `settings.targetYieldGrams`, else the weighed `yieldGrams`, else
   `finalWeightGrams`, rounded to 1 g; dose = the bean's `preferredDoseGrams`, else 18
   (`engine.DEFAULT_DOSE_GRAMS`; say so in a comment).
-- [ ] The sheet shows the three numbers as text ("91 °C, was 92", "18 g in", "40 g out"), then
+- [x] The sheet shows the three numbers as text ("91 °C, was 92", "18 g in", "40 g out"), then
   what will happen, the changes, the bounds line, and a full-width "Confirm push" with
   Cancel. The three boxes move into a closed "Change the numbers" fold, which opens by
   itself when a number is missing or out of range. "Remember these for this bean" stays
