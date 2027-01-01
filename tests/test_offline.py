@@ -2,11 +2,17 @@
 mechanisms. Run directly (`python tests/test_offline.py`) or under pytest.
 """
 
+import contextlib
 import json
+import os
 import pathlib
 import sys
 import tempfile
+import threading
 import time
+from http.server import ThreadingHTTPServer
+
+import httpx
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "src"))
 
@@ -75,7 +81,7 @@ def test_page_has_every_control_its_javascript_binds_to():
 
     # The daily loop's controls specifically.
     for required in ("powerBtn", "shotList", "lastShot", "hero", "machineFrame",
-                     "settingsSheet", "beanSheet", "pushSheet", "form", "result"):
+                     "v-machine", "beanSheet", "pushSheet", "form", "result"):
         assert required in ids_in_markup, f"missing control: {required}"
 
     # The shot-feedback row: rating, notes, grind, a yield you can type, and the
@@ -106,6 +112,43 @@ def test_page_has_every_control_its_javascript_binds_to():
         assert gone not in page, f"leftover after dropping Hebrew: {gone}"
     # ...but coffee names can still be Hebrew, so dir="auto" must survive.
     assert 'dir="auto"' in page
+
+
+def test_the_page_has_four_tabs_and_serves_its_own_font():
+    from advisor import web
+
+    page = web._PAGE
+    for tab in ("shot", "shots", "coffee", "machine"):
+        assert f'data-tab="{tab}"' in page and f'id="v-{tab}"' in page
+    assert "function ring(" in page and "prefers-reduced-motion" in page
+    assert "url(/font.woff2)" in page and "onpopstate" in page
+    assert web._FONT.read_bytes()[:4] == b"wOF2"
+    assert (web._FONT.parent / "OFL.txt").exists()
+    assert 'advisor = ["assets/*"]' in (ROOT / "pyproject.toml").read_text()
+
+
+def test_today_shows_the_ring_the_live_shot_and_the_taste_note():
+    from advisor import web
+
+    page = web._PAGE
+    for marker in ("renderLive", "Shot time", 'id="livePressure"', 'id="liveGrams"',
+                   "capturing ? 1000 : 2000", "tasting note", "Next shot", "Reopen this one"):
+        assert marker in page, marker
+    # The note box opens on the words diagnose.py really uses.
+    assert "tasting note" in (ROOT / "src" / "advisor" / "diagnose.py").read_text()
+    # The chart is drawn near a phone's width, so its labels stay readable.
+    assert "const W = 320" in page and ".ax { fill:var(--muted); font-size:13.5px" in page
+
+
+def test_the_shots_tab_groups_by_day_pages_and_files_under_any_coffee():
+    from advisor import web
+
+    page = web._PAGE
+    for marker in ("dayName", '"Yesterday"', "ring(s.ring, 52)", 'id="olderBtn"',
+                   "encodeURIComponent(before)", 'class="fileas"', "Save a coffee first"):
+        assert marker in page, marker
+    # The shot is filed under the coffee picked, not whichever is active.
+    assert "assignShot(ts, scope.querySelector(`.fileas" in page
 
 
 def test_nothing_writes_to_the_machine_outside_push_profile():
@@ -846,6 +889,31 @@ def test_a_fix_for_one_bean_leaves_the_recommendation_alone():
     fix = js[js.index("function applyFix("):js.index("async function assignShot(")]
     for name in ("lastSavedId", "lastCoffeeName", "lastCoffeeRoaster"):
         assert name not in fix, f"applyFix must hand openPush its own bean, not touch {name}"
+
+
+def test_the_push_sheet_only_confirms_what_it_showed():
+    from advisor import web
+
+    js = web._PAGE
+    assert "previewed !== pushBody()" in js and "mine !== pushSeq" in js
+    assert "...JSON.parse(sent), rememberFor" in js
+    opening = js[js.index("async function openPush("):js.index("async function refreshPushPreview(")]
+    assert "pushedFromShot = null" in opening and "previewed = null" in opening
+    fix = js[js.index("function applyFix("):js.index("async function assignShot(")]
+    assert fix.index("openPush(s.") < fix.index("pushedFromShot = s.timestamp")
+
+
+def test_the_small_phone_fixes_stay_in_the_page():
+    from advisor import web
+
+    page = web._PAGE
+    assert 'draft(s.timestamp).coffee ?? ""' in page, "filing preselects nothing"
+    assert '$("activeSel").value = activeCoffeeId' in page
+    assert "if (t.length < 2) return none" in page
+    assert '<link rel="icon" href="data:,">' in page
+    assert page.count('role="dialog" aria-modal="true" aria-labelledby=') == 2
+    assert 'aria-pressed="${rating === n}"' in page
+    assert page.count('<span class="pn"') == 2
 
 
 def test_the_fast_limit_is_calibrated_on_whole_shot_length():
@@ -1676,6 +1744,18 @@ def test_the_push_preview_says_replace_or_new_version():
             "family": [{"name": "Bean"}]}
     prepared = {"host": "m", "boundsOk": True, "summary": "temp 94→93°C", "plan": plan}
     assert machine.describe_push(prepared).startswith("Replaces 'Bean' on m — temp 94→93°C")
+    action, changes = machine.push_lines(prepared)
+    assert action.startswith("Replaces 'Bean' on m") and len(changes) == len(set(changes))
+    assert changes == ["temp 94→93°C"] and not any(c in action for c in changes), "a change is listed once"
+    assert machine.push_lines({**prepared, "boundsOk": False}) == ("Nothing will be sent.", [])
+    # Over a profile already there, what the diff leaves out is still said, once.
+    sending = {**prepared, "params": {"temperature": 93.0, "doseGrams": 18, "yieldGrams": 36}}
+    assert machine.push_lines(sending)[0].endswith("selects it. Sends 18g in, 36g out.")
+    same = {**sending, "plan": {**plan, "diff": {"params": [], "structural": []}}}
+    assert machine.push_lines(same)[0].endswith("Sends 93°C, 18g in, 36g out.")
+    new = {**prepared, "summary": "temp 93→93°C · yield 36→38g",
+           "plan": {**plan, "action": "create"}}
+    assert machine.push_lines(new)[1] == ["temp 93°C", "yield 36→38g"]
     prepared["plan"] = {**plan, "action": "newVersion", "name": "Bean v2", "replaceIds": []}
     said = machine.describe_push(prepared)
     assert "Creates 'Bean v2'" in said and "Both stay on the machine" in said
@@ -1973,6 +2053,370 @@ def test_the_screen_says_these_are_directions_not_promises():
     assert "difference from the one above" in web._PAGE
     assert "grind moves the cup further" in web._PAGE
     assert 'id="simRef"' in web._PAGE, "you must be able to change what you compare against"
+
+
+
+# ── the phone screens' data ─────────────────────────────────────────────────
+
+
+@contextlib.contextmanager
+def _server(data_dir):
+    from advisor import web
+
+    handler = type("H", (web._Handler,), {"data_dir": data_dir, "machine_host": "127.0.0.1:9"})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_an_aborted_shot_is_not_the_one_compared_with():
+    def s(day, **kw):
+        return {"timestamp": f"2026-09-{day}T10:00:00", "coffeeId": "bean", **kw}
+
+    now = s(20)
+    before = lambda middle: shots.previous_shot(
+        [s(17, durationSeconds=27.0, yieldGrams=36.0), middle, now], now)["timestamp"][8:10]
+    assert before(s(18, durationSeconds=12.0, finalWeightGrams=1.4)) == "17"
+    assert before(s(18, durationSeconds=30.0, yieldGrams=9.9)) == "17"
+    assert before(s(18, durationSeconds=8.0)) == "17"
+    assert before(s(18, durationSeconds=24.0)) == "18"        # no scale, long enough
+    assert before(s(18, durationSeconds=8.0, yieldGrams=18.0)) == "18"   # the cup says it ran
+    assert before(s(18)) == "18"                              # nothing known
+
+
+def test_a_ring_is_the_pressure_trace_in_buckets():
+    ring = lambda pressure, n=40: shots.ring_points({"trace": {"pressure": pressure}}, n)
+    assert ring([1, 3, 5, 7], 2) == [2.0, 6.0]
+    assert ring([i / 10 for i in range(100)])[:2] == [0.1, 0.3] and len(ring([9.0] * 100)) == 40
+    assert ring([8.04, 9.06]) == [8.0, 9.1]                  # shorter than n: as it is
+    assert ring([None, 4, None, None, 6, 8], 3) == [4.0, 7.0]  # an empty bucket is dropped
+    assert ring([None, None]) == ring([]) == []
+    assert shots.ring_points({}) == shots.ring_points({"trace": None}) == []
+    assert shots.shot_summary({"trace": {"pressure": [2, 4]}})["ring"] == [2.0, 4.0]
+
+
+def test_paging_back_through_the_shots():
+    d = pathlib.Path(tempfile.mkdtemp())
+    stamps = ["2026-09-18T10:00:00", "2026-09-19T09:00:00+03:00", "2026-09-19T07:00:00+00:00",
+              "2026-09-19T11:00:00+03:00", "2026-09-20T10:00:00"]
+    for i, ts in enumerate(stamps):
+        shots.save_shot(d, "bean" if i % 2 else "other", {"timestamp": ts})
+    times = lambda got: [s["timestamp"] for s in got["shots"]]
+
+    # By moment: 07:00 UTC is 10:00 here, later than 09:00+03:00 though it sorts before.
+    newest_first = [stamps[4], stamps[3], stamps[2], stamps[1], stamps[0]]
+    first = shots.page(d, None, limit=2)
+    assert times(first) == newest_first[:2] and first["more"] is True
+    assert first["shots"] == shots.recent_summaries(d, limit=5)[:2]
+    assert times(shots.page(d, stamps[2])) == newest_first[3:]
+    assert shots.page(d, stamps[0]) == {"shots": [], "more": False}
+
+    with _server(d) as base:
+        seen, before = [], None
+        while True:
+            got = shots.page(d, before, limit=2)
+            over_http = httpx.get(f"{base}/api/shots", params={"before": before} if before else {})
+            assert over_http.status_code == 200, over_http.text
+            assert times(over_http.json())[:2] == times(got)
+            seen += times(got)
+            if not got["more"]:
+                break
+            before = seen[-1]
+        assert seen == newest_first
+        assert httpx.get(f"{base}/api/shots").json() == {
+            "shots": shots.page(d, None)["shots"], "more": False}
+        for bad in ("yesterday", ""):
+            r = httpx.get(f"{base}/api/shots", params={"before": bad})
+            assert r.status_code == 400 and r.json()["error"], (bad, r.text)
+
+
+def test_shots_at_the_same_moment_are_not_split_between_pages():
+    d = pathlib.Path(tempfile.mkdtemp())
+    for cid, ts in (("a", "2026-09-19T10:00:00"), ("b", "2026-09-19T10:00:00"),
+                    ("a", "2026-09-18T10:00:00")):
+        shots.save_shot(d, cid, {"timestamp": ts})
+    first = shots.page(d, None, limit=1)
+    assert len(first["shots"]) == 2 and first["more"] is True
+    assert len(shots.page(d, first["shots"][-1]["timestamp"])["shots"]) == 1
+
+
+# ── saving a coffee on its own ──────────────────────────────────────────────
+
+
+def test_a_coffee_is_saved_without_a_recommendation():
+    d = pathlib.Path(tempfile.mkdtemp())
+    form = {"name": "Hill Lot", "roaster": "Invented Roasters", "roastLevel": "light",
+            "process": "wash", "roastDate": "2026-09-01", "altitude": "1800-1900"}
+    with _server(d) as base:
+        def save(body, **headers):
+            return httpx.post(f"{base}/api/coffees/save", json=body, headers=headers)
+
+        r = save(form)
+        assert r.status_code == 200, r.text
+        assert r.json()["existed"] is False
+        assert r.json()["coffees"] == httpx.get(f"{base}/api/coffees").json()["coffees"]
+        (saved,) = r.json()["coffees"]
+        assert saved["id"] == r.json()["id"] == store.record_slug("Hill Lot", "Invented Roasters")
+        assert saved["bagRoastDate"] == "2026-09-01" and "roastDate" not in saved
+        assert saved["process"] == "washed" and saved["altitudeMeters"]["max"] == 1900
+
+        path = d / "coffees" / f"{saved['id']}.json"
+        path.write_text(json.dumps({**saved, "preferredRatio": "1:2.5"}))
+        # Looking it up or recommending keeps the bag's date.
+        assert httpx.post(f"{base}/api/recommend", json={"coffeeId": saved["id"]}).status_code == 200
+        assert store.list_coffees(d)[0]["bagRoastDate"] == "2026-09-01"
+        r = save({"name": "hill  lot", "roaster": "Invented Roasters", "roastLevel": "medium",
+                  "variety": "Bourbon"})
+        (merged,) = r.json()["coffees"]
+        assert r.json()["existed"] is True
+        assert (merged["preferredRatio"], merged["roastLevel"],
+                merged["variety"]) == ("1:2.5", "medium", "Bourbon")
+        assert "bagRoastDate" not in merged, "saved again without a date: a new bag"
+
+        assert save({"name": "Lot 5", "roaster": "Hill", "roastLevel": "light"}).status_code == 200
+        r = save({"name": "Lot", "roaster": "5 Hill", "roastLevel": "dark"})
+        assert r.status_code == 400 and "'Lot 5' by Hill" in r.json()["error"], r.text
+        r = save({"name": "Other", "roastLevel": "light", "roastDate": "soon"})
+        assert r.status_code == 400 and "roast date" in r.json()["error"], r.text
+        assert [c["roastLevel"] for c in store.list_coffees(d) if c["name"] == "Lot 5"] == ["light"]
+        assert store.delete_coffee(d, store.record_slug("Lot 5", "Hill"))
+
+        for body, word in (({"roastLevel": "light"}, "name"), ({"name": "  "}, "name"),
+                           ({"name": "Other"}, "roast level"),
+                           ({"name": "Other", "roastLevel": "burnt"}, "roast level")):
+            r = save(body)
+            assert r.status_code == 400 and word in r.json()["error"], (body, r.text)
+        assert save({**form, "name": "Theirs"}, Origin="http://evil.example").status_code == 403
+        assert len(store.list_coffees(d)) == 1
+
+
+def test_an_edit_clears_what_was_emptied_and_keeps_what_was_pinned():
+    from advisor import clock
+
+    d = pathlib.Path(tempfile.mkdtemp())
+    (d / "coffees").mkdir()
+    # A hand-written record: its file name is not the one its name would give.
+    path = d / "coffees" / "my-lot.json"
+    path.write_text(json.dumps({
+        "id": "hill-2026", "name": "Hill Lot", "roaster": "Invented Roasters",
+        "roastLevel": "light", "variety": "Bourbon", "process": "washed", "isBlend": True,
+        "bagRoastDate": str(clock.today()), "preferredRatio": "1:2.5",
+        "flavorNotes": ["cocoa"], "origin": {"country": "Peru", "region": "Cusco"}}))
+    with _server(d) as base:
+        def save(body):
+            return httpx.post(f"{base}/api/coffees/save", json=body)
+
+        (listed,) = httpx.get(f"{base}/api/coffees").json()["coffees"]
+        assert listed["daysSinceRoast"] == 0
+        before = path.read_text()
+        r = httpx.post(f"{base}/api/recommend", json={"coffeeId": "my-lot"})
+        assert r.status_code == 200 and r.json()["savedCoffeeId"] == "hill-2026", r.text
+        assert r.json()["coffee"]["roastDate"] == str(clock.today())
+        assert path.read_text() == before, "looking at a coffee must not rewrite it"
+
+        edit = {"replace": True, "id": "my-lot", "roastLevel": "medium", "area": "Cusco",
+                "name": "Renamed", "variety": "", "notes": "", "isBlend": False}
+        for bad, word in (({"roastDate": "soon"}, "roast date"), ({"altitude": "high"}, "altitude")):
+            r = save({**edit, **bad})
+            assert r.status_code == 400 and word in r.json()["error"], r.text
+        assert path.read_text() == before
+
+        assert save(edit).status_code == 200
+        (after,) = store.list_coffees(d)
+        assert (after["id"], after["name"], after["roastLevel"], after["preferredRatio"]) == (
+            "hill-2026", "Hill Lot", "medium", "1:2.5")
+        assert after["origin"] == {"country": "Peru", "region": "Cusco"}
+        for gone in ("variety", "flavorNotes", "isBlend", "process", "bagRoastDate"):
+            assert gone not in after, gone
+        assert save({**edit, "area": ""}).status_code == 200
+        assert "origin" not in store.list_coffees(d)[0]
+        assert save({**edit, "id": "../x"}).status_code == 404
+
+
+def test_compare_push_and_machine_screens_are_wired_up():
+    from advisor import web
+
+    page = web._PAGE
+    for marker in ('<details class="simcard', 'class="one"', "How to read this", 'id="modalChanges"',
+                   'id="modalBounds"', "<summary>Raw JSON</summary>", 'id="modalConfirm"',
+                   'id="mPower"', 'id="mStatus"', "Open the machine's screen"):
+        assert marker in page, marker
+    assert "willDo" not in page
+
+
+def test_the_coffee_screens_are_wired_up():
+    from advisor import web
+
+    page = web._PAGE
+    for marker in ('id="coffeeList"', "Brewing now", "Photograph a bag", "Choose several photos",
+                   "Type it in", "GEMINI_API_KEY", 'capture="environment"', " multiple hidden",
+                   "Not on the bag. Choose", "Still needed", "Leave without saving",
+                   "replace: true", "daysSinceRoast", "confirm(`Delete"):
+        assert marker in page, marker
+    # One photo at a time: the free key is rate limited.
+    assert "bag.fields = await readBag(bag)" in page and "Promise.all" not in page
+
+
+def test_the_stored_roast_date_can_be_sent_back():
+    from advisor import coffee_input
+
+    assert coffee_input.parse_roast_date("2025-02-03") == "2025-02-03"
+    assert coffee_input.parse_roast_date("2025-13-03") is None
+    for written in ("03.02.2025", "03-02-25", "3/2/2025"):
+        assert coffee_input.parse_roast_date(written) == "2025-02-03", written
+    assert coffee_input.parse_roast_date("03.02") == coffee_input.parse_roast_date("03-02")
+    for bad in ("3.2.5", "31.02.2025", "1.2.3.4"):
+        assert coffee_input.parse_roast_date(bad) is None, bad
+    coffee = store.record_to_coffee({"name": "Hill Lot", "bagRoastDate": "2026-09-01"})
+    assert "bagRoastDate" not in coffee and "roastDate" not in coffee
+
+
+# ── reading bags with Gemini (httpx.post is stubbed; nothing leaves) ────────
+
+_FAKE_KEY = "invented-gemini-key"
+
+
+@contextlib.contextmanager
+def _gemini(status=200, body=None, raises=None, **env):
+    """Only the Gemini key in the environment, and httpx.post answering as told."""
+    from advisor import vision
+
+    env = {"GEMINI_API_KEY": _FAKE_KEY, **env}
+    names = ("GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+             "GAGGIUINO_VISION_PROVIDER", "GAGGIUINO_VISION_MODEL")
+    old_env = {n: os.environ.pop(n) for n in names if n in os.environ}
+    os.environ.update({k: v for k, v in env.items() if v is not None})
+    calls, real, real_sleep = [], vision.httpx.post, vision.time.sleep
+    statuses = list(status) if isinstance(status, (list, tuple)) else [status]
+
+    def post(url, **kwargs):
+        calls.append((url, kwargs))
+        if raises:
+            raise raises
+        code = statuses[min(len(calls), len(statuses)) - 1]   # the last one repeats
+        return httpx.Response(code, json=body or {}, request=httpx.Request("POST", url))
+
+    vision.httpx.post = post
+    vision.time.sleep = lambda s: None
+    try:
+        yield calls
+    finally:
+        vision.httpx.post, vision.time.sleep = real, real_sleep
+        for n in names:
+            os.environ.pop(n, None)
+        os.environ.update(old_env)
+
+
+def test_gemini_reads_a_bag():
+    from advisor import vision
+
+    reply = {"candidates": [{"content": {"parts": [
+        {"text": "Looking at the bag {not json}", "thought": True},
+        {"text": '{"name": "Hill Lot", "process": "Washed", '},
+        {"text": '"roastLevel": "Light", "altitude": "1800 masl"}'}]}}]}
+    with _gemini(body=reply) as calls:
+        fields = vision.extract_coffee_from_image("aW1n", "image/png")
+    assert fields == {"name": "Hill Lot", "process": "washed", "roastLevel": "light",
+                      "altitude": "1800"}
+    ((url, sent),) = calls
+    assert url == ("https://generativelanguage.googleapis.com/v1beta/models/"
+                   "gemini-3.8-flash:generateContent")
+    assert sent["headers"]["x-goog-api-key"] == _FAKE_KEY and _FAKE_KEY not in url
+    assert sent["json"] == {"contents": [{"parts": [
+        {"inline_data": {"mime_type": "image/png", "data": "aW1n"}},
+        {"text": vision._PROMPT}]}]}
+
+
+def test_gemini_failures_are_plain_and_never_carry_the_key():
+    from advisor import vision
+
+    def error(**kw):
+        with _gemini(**kw):
+            try:
+                vision.extract_coffee_from_image("aW1n")
+            except (RuntimeError, ValueError) as exc:
+                assert _FAKE_KEY not in str(exc), exc
+                return str(exc)
+        raise AssertionError(f"no error for {kw}")
+
+    echo = {"error": {"message": f"bad {_FAKE_KEY}"}}
+    assert error(status=429, body=echo) == (
+        "The free Gemini limit is used up for now. Try later or type it in.")
+    refused = "Gemini refused the key. Check GEMINI_API_KEY."
+    assert error(status=400, body={"error": {"message": "API key not valid.",
+                                             "details": [{"reason": "API_KEY_INVALID"}]}}) == refused
+    assert error(status=401, body=echo) == error(status=403, body=echo) == refused
+    assert "400" in error(status=400, body={"error": {"message": "Unable to process image"}})
+    busy = "Gemini is busy right now. Try again in a minute or type it in."
+    assert error(status=500, body=echo) == error(raises=httpx.ReadTimeout(_FAKE_KEY)) == busy
+    assert "reach" in error(raises=httpx.LocalProtocolError(f"Illegal header value {_FAKE_KEY}"))
+    unread = "Gemini couldn't read that photo."
+    for body in ({}, {"candidates": []}, {"candidates": [{"finishReason": "SAFETY"}]},
+                 {"candidates": [{"content": {"parts": [{"text": "hm", "thought": True}]}}]}):
+        assert error(body=body) == unread, body
+    assert "GEMINI_API_KEY" in error(GEMINI_API_KEY=None, GAGGIUINO_VISION_PROVIDER="gemini")
+
+
+def test_a_struggling_gemini_is_tried_once_more():
+    from advisor import vision
+
+    reply = {"candidates": [{"content": {"parts": [{"text": '{"name": "Hill Lot"}'}]}}]}
+    models = lambda calls: [url.rsplit("/", 1)[1].split(":")[0] for url, _ in calls]
+
+    def read(**kw):
+        with _gemini(body=reply, **kw) as calls:
+            try:
+                got = vision.extract_coffee_from_image("aW1n")
+            except RuntimeError as exc:
+                got = str(exc)
+        assert all(sent["timeout"] == 30.0 for _, sent in calls)
+        return got, models(calls)
+
+    default = vision._DEFAULT_MODEL["gemini"]
+    assert read(status=[503, 200]) == ({"name": "Hill Lot"}, [default, "gemini-3.5-flash-lite"])
+    said, tried = read(status=503)
+    assert "busy" in said and len(tried) == 2
+    said, tried = read(status=429)
+    assert "limit" in said and tried == [default]
+    assert read(status=[502, 200], GAGGIUINO_VISION_MODEL="mine")[1] == ["mine", "mine"]
+
+
+def test_which_reader_is_used_and_whether_the_page_can_scan():
+    from advisor import vision
+
+    with _gemini():
+        assert vision._provider() == "gemini" and vision.configured() is True
+    for env, expected in (({"OPENAI_API_KEY": "x"}, "openai"),
+                          ({"ANTHROPIC_API_KEY": "x"}, "anthropic"),
+                          ({"OPENAI_API_KEY": "x", "GAGGIUINO_VISION_PROVIDER": "gemini"}, "gemini")):
+        with _gemini(**env):
+            assert vision._provider() == expected, env
+
+    d = pathlib.Path(tempfile.mkdtemp())
+    with _server(d) as base:
+        real_get = httpx.get
+        for env, can in (({}, True), ({"GEMINI_API_KEY": None}, False),
+                         ({"GEMINI_API_KEY": None, "GAGGIUINO_VISION_PROVIDER": "gemini"}, False)):
+            with _gemini(**env):
+                r = real_get(f"{base}/api/prefs")
+            assert r.json()["canScan"] is can and _FAKE_KEY not in r.text, (env, r.text)
+
+
+def test_a_rebound_domain_cannot_read_the_data():
+    d = pathlib.Path(tempfile.mkdtemp())
+    with _server(d) as base:
+        port = base.rsplit(":", 1)[1]
+        for path in ("/api/shots", "/api/coffees", "/api/shots?before=2026-09-19T10:00:00"):
+            r = httpx.get(base + path, headers={"Host": "evil.example"})
+            assert r.status_code == 403 and "evil.example" in r.json()["error"], (path, r.text)
+            for host in (f"127.0.0.1:{port}", "slimpad"):
+                r = httpx.get(base + path, headers={"Host": host})
+                assert r.status_code == 200, (path, host, r.text)
+        assert httpx.get(base + "/", headers={"Host": "evil.example"}).status_code == 200
 
 
 if __name__ == "__main__":

@@ -71,6 +71,11 @@
       "type": "string",
       "format": "date"
     },
+    "bagRoastDate": {
+      "type": "string",
+      "format": "date",
+      "description": "Roast date of the last bag saved to the coffee list. Optional and additive; a stored record has no roastDate."
+    },
     "bagWeightGrams": {
       "type": "number"
     },
