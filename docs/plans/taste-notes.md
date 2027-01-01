@@ -1,7 +1,7 @@
 # Taste notes in your own words: implementation plan
 
 > For the implementer: one task at a time, in order, one commit each, tests first.
-> Tick each box when done. **Not approved yet: wait for Eshed's OK.**
+> Tick each box when done. Approved by Eshed on 1 Jan 2027, built with /ponytail (smallest working diff).
 
 **Goal:** write how a shot tasted in any words, English or Hebrew, and get one change to
 try next. Plain code decides the change. Gemini only translates a note the code can't read.
@@ -51,7 +51,7 @@ Gemini in the CLI.
 
 ## Constraints
 
-- **Start after PR 6 is merged**, and merge main into this branch first. Tasks 2 to 4 change
+- PR 6 is merged and main (58c6f78) is in this branch. Tasks 2 to 4 change
   its Gemini code and its note box.
 - Never use the real machine or the live service. Test against `tests/mock_gaggiuino.py`
   with a scratch `--data-dir`. No automated test calls Google.
