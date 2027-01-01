@@ -152,9 +152,9 @@ delete.
 
 ### 3.3 Photo / screenshot scanning (`vision.py`)
 Reads a bag photo or product-page screenshot into the form via a vision LLM, provider
-switchable by environment (Anthropic or OpenAI; auto-detected from the key present).
+switchable by environment (Gemini, Anthropic or OpenAI; auto-detected from the key present).
 Returns only the fields it can read, normalized (process/roast level canonicalized,
-units stripped from altitude). Fill-and-review — never auto-recommends. Requires the
+units stripped from altitude). Fill-and-review: nothing is saved or recommended by itself. Requires the
 user's own API key; the image is sent to the chosen provider.
 
 ### 3.4 Machine push (`machine.py`)
@@ -206,10 +206,11 @@ switch still up is information, not a fault: the tail is trimmed, so the record
 is clean.
 
 ### 3.6 Interfaces (`cli.py`, `web.py`)
-CLI (`recommend …`) and a self-contained local web page (no external assets,
-dark, English only; coffee names may be in any language). The web UI covers
+CLI (`recommend …`) and a self-contained, phone-only local web page (no external assets,
+dark, English only; coffee names may be in any language). The web UI has four tabs
+(Today, Shots, Coffees, Machine) and covers
 recommend, saved-coffee load/manage, photo scan, gated push with diff preview, and a
-Brewing panel (live machine status, active coffee, recent shots, assign).
+the live shot, shot history and filing, saving coffees, and machine settings.
 
 ---
 
@@ -365,9 +366,9 @@ encodes these assumptions so a mismatch is a small, isolated fix.
 
 | Env var | Purpose | Default |
 |---|---|---|
-| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | Vision provider credential (photo scan). | — |
-| `GAGGIUINO_VISION_PROVIDER` | `anthropic` \| `openai`. | auto from key |
-| `GAGGIUINO_VISION_MODEL` | Override the vision model id. | Haiku / gpt-4o-mini |
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` | Vision provider credential (photo scan). | — |
+| `GAGGIUINO_VISION_PROVIDER` | `gemini` \| `anthropic` \| `openai`. | auto from key |
+| `GAGGIUINO_VISION_MODEL` | Override the vision model id. | Haiku / gpt-4o-mini / gemini-3.8-flash |
 | `GAGGIUINO_PORT` | Port for `./launch`. | 8765 |
 
 CLI flags: `--host` / `--machine-host` (resolves flag > `$GAGGIUINO_MACHINE_HOST` >

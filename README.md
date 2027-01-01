@@ -1,7 +1,7 @@
 # ☕ Gaggiuino Profile Advisor
 
 <p align="center">
-  <img src="docs/images/demo.gif" width="420" alt="Entering a coffee, getting a recommended profile with the reasons, confirming the push, watching the shot live, then rating it and getting one change to make next.">
+  <img src="docs/images/demo.gif" width="420" alt="The phone app: the coffee list, the best profile for one coffee, the push preview, a shot running, the finished shot, then a taste note and the one change to make next.">
   <br>
   <em>From a bag of coffee to one thing to change next. Demo coffee, simulated machine.</em>
 </p>
@@ -34,11 +34,12 @@ problem, what was left out and why, and how it was built by directing AI agents.
   are ordered adjustments on top. Deterministic and offline; no ML.
 - **Suggests parameters** — brew temperature, dose, yield and ratio — stated
   explicitly even when they differ from the base profile's defaults.
-- **Remembers your coffees.** Every search is saved to a local library; type a name
-  (e.g. `serrano levado by tsuk`) and it reloads everything — you just re-enter the
-  roast date.
-- **Reads the bag from a photo.** Upload a bag photo or a screenshot and a vision
-  model fills the form for you to review (optional; needs your own API key).
+- **Remembers your coffees.** They are saved in a local library. The phone app lists
+  them; in the CLI, type a name (e.g. `serrano levado by tsuk`) and it reloads
+  everything, and you just re-enter the roast date.
+- **Reads the bag from a photo.** Photograph a bag, or choose several photos, and
+  check what was read before saving (optional; needs an API key, and
+  [Gemini's is free](#reading-a-bag-from-a-photo-optional)).
 - **Pushes to the machine, done right.** Imports the profile **named after the
   coffee** (`Coffee · Roaster`) with the recommended temperature / yield / recipe
   baked in, replacing any previous same-named profile — behind a confirm + bounds
@@ -46,10 +47,10 @@ problem, what was left out and why, and how it was built by directing AI agents.
 - **Records your shots.** It captures the *actual* brew trace (pressure / flow /
   temperature / weight) live during the shot, tagged to the coffee and profile. No
   memory card needed; with one, shots it missed are fetched from it.
-- **Diagnoses a shot.** Rate it, add a word on the taste, and it names the one thing
+- **Diagnoses a shot.** Say how it tasted, and it names the one thing
   to change next.
-- **Web UI + CLI**, in English, reachable from any device on your network. Coffee
-  names can be in any language.
+- **A phone app + CLI**, in English. The app is a web page you open from your phone
+  on your home network. Coffee names can be in any language.
 
 ---
 
@@ -70,14 +71,14 @@ machine on your network.
 
 3. **Open http://localhost:8765**, or `http://<that-computer's-ip>:8765` from your
    phone. Profiles are fetched by themselves in the first minute.
-4. **Connect your machine:** tap ⚙ and enter its IP address, which your router
+4. **Connect your machine:** open the **Machine** tab and enter its IP address, which your router
    shows. `gaggiuino.local` doesn't work from inside Docker. No machine?
    Recommendations still work without one.
 
 It keeps running and comes back after a reboot, as long as Docker starts with the
 computer. Not in Israel? Set your time zone, or shots get the wrong time: copy
 `.env.example` to `.env`, edit it, and run `docker compose up -d` again. The same file
-takes the API key for reading a bag from a photo.
+takes the [API key for reading a bag from a photo](#reading-a-bag-from-a-photo-optional).
 
 | To | Run |
 |---|---|
@@ -149,7 +150,7 @@ scripts/install-service.sh --uninstall         # remove it
 ```
 
 A user service does **not** inherit your shell environment, so an
-`ANTHROPIC_API_KEY` exported from `~/.bashrc` will not reach it. Put keys in
+`GEMINI_API_KEY` exported from `~/.bashrc` will not reach it. Put keys in
 `~/.config/gaggiuino-advisor.env` instead (`KEY=value`, one per line); the unit
 reads that file if it exists.
 
@@ -161,8 +162,8 @@ systemd rather than spawning a second copy.
 Shots are captured live from the machine's telemetry, so the server has to be
 running when you pull one. (With a memory card in the machine, a missed shot is
 fetched later: see [Recording shots](#recording-shots).) **Set the active
-coffee in the Brewing card before you pull**, or the shot is filed as unassigned
-(you can reassign it afterwards).
+coffee before you pull** ("change" on the Brewing card, or "I'm brewing this" on a
+coffee's page), or the shot is filed as unassigned (you can file it afterwards, in Shots).
 
 The brew switch is a toggle (`momentarySwitches: false`), so leaving it up holds
 `brewSwitchState` true and a shot would otherwise never end. So a shot ends on
@@ -175,7 +176,7 @@ Blooming espresso soaks for 30 s. Shots that hit the cap or spent too long over
 recommender declines to learn from them.
 
 It also watches, read-only, for pressure sustained above 12 bar and for a brew
-switch left on, and says so in the Brewing card. It never writes to the machine.
+switch left on, and says so on the Today tab. It never writes to the machine.
 
 **Where the numbers come from.** Pressure and temperature come from
 `GET /api/system/status`. Weight and flow do not: that endpoint has no flow
@@ -188,7 +189,7 @@ prints it live. The listener holds that socket open read-only and overlays
 still decides whether a shot is happening, so if `/ws` changes under a firmware
 update, capture degrades to REST-only rather than breaking. Every shot records a
 `source` block naming the feed behind each number, and **you can always type the
-yield yourself** in the shot-feedback row, which is what makes a diagnosis
+yield yourself** under **More**, which is what makes a diagnosis
 possible either way.
 
 **Times are Jerusalem time**, not the host's. Set `GPA_TZ` to brew somewhere
@@ -197,22 +198,27 @@ with `python3 scripts/migrate_shot_times.py --dry-run` (then without).
 
 ### Diagnosing a shot
 
-After a shot, rate it in the Brewing card (or from the CLI) and the tool says what
+After a shot, answer on the Today tab (or rate it from the CLI) and the tool says what
 to change next — **one thing at a time**, because changing three at once makes the
 next shot undiagnosable.
 
-Every shot gets a verdict as it is saved, and the newest one sits at the top with
+Every shot gets a verdict as it is saved. The newest one is on the Today tab with
 its curve open, asking one question: **better, same or worse** than the last one?
 The shot it means is named ("yesterday 09:12, 36 g in 26 s"): the newest earlier
 shot of the same coffee, at most 14 days older, that capture didn't flag. One tap
 saves; the same button again clears it. The grind box already holds last time's
 number (left empty when last time's advice was to move the grinder); type another
-and a **Save** button appears beside it. A rating, a
-note, the yield and the profile are under **More**; **"Save & update"** there
+and a **Save** button appears beside it. A taste
+note has its own box, already open when the advice asks for one. A rating, the yield
+and the profile are under **More**; **"Save & update"** there
 refines the diagnosis. A shot rated 4 or 5 with no complaint (sour, bitter,
-astringent, thin, flat) is never told to change anything. Press the push button, **"Not this time"** or **"Got it"**, and it collapses into a one-liner in the list below — so the top of the
-page is only ever the shot still waiting on a decision. "Reopen this one" brings
-it back.
+astringent, thin, flat) is never told to change anything. Press the push button, **"Not this time"** or **"Got it"**, and the card folds away, so Today only asks
+about a shot still waiting on a decision. "Reopen this one" brings it back.
+
+<p>
+  <img src="docs/images/shot-verdict-question.png" width="260" alt="A finished shot asking whether it was better, same or worse than the last one, with the advice and the note box below.">
+  <img src="docs/images/shot-verdict-more.png" width="260" alt="The same shot with More open: rating, yield, profile and the curve.">
+</p>
 
 The curve has two Y axes, because the numbers aren't comparable: pressure and
 flow share the left one (bar and g/s land in the same range on this machine),
@@ -220,7 +226,7 @@ weight gets the right one in grams, and time runs along the bottom in seconds.
 Commanded pressure and flow are drawn dashed behind the measured ones, so you
 can see where the puck disagreed with the profile.
 
-Beside the rating there are fields worth filling in: **notes** (the taste
+There are fields worth filling in: **notes** (the taste
 words are what give the verdict its direction), **grind**, and **yield in grams**
 — on a machine with no working scale feed, the yield you weighed is the only
 yield there is. There is also a **profile picker**, defaulting to the profile the
@@ -282,8 +288,8 @@ copies is used. Correcting a shot's profile makes those three unknown.
 
 ### Starting the machine (smart plug)
 
-If the machine is on a Tuya/SmartLife smart plug, the Brewing card gets a
-**Start machine** button, with the temperature climbing toward the set point
+If the machine is on a Tuya/SmartLife smart plug, the Today and Machine tabs get a
+**start machine** button beside the temperature, which climbs toward the set point
 while it heats. It switches the **wall socket only** — never a machine setting.
 
 **Is your plug actually Tuya?** Own-brand and no-name plugs are very often
@@ -317,38 +323,46 @@ CLI ever prints a key.
 2-second status poll deliberately doesn't count — otherwise an open tab would
 keep a boiler energised indefinitely. Pulling a shot, asking for a
 recommendation, pushing a profile or switching the plug all reset the clock.
-This is the one thing the phone app doesn't give you.
+The plug's own app doesn't do this for you.
 
 The buttons are one click each way by choice, and there is no login, so anyone on
 your network can press them — same as the existing push button. Other *websites*
 can't: see [Safety](#safety).
 
-## The web UI
+## The phone app
 
-Built around the daily loop — pull a shot, it isn't 5/5, change one thing —
-rather than around the coffee form you fill in once a week. Dark, English only.
+A web page made for a phone and built around the daily loop: pull a shot, taste it,
+change one thing. It is one narrow column; a computer shows the same thing, centred.
+Dark brown, English only.
 
-| View | What it's for |
+| Tab | What it's for |
 |---|---|
-| **Shot** (home) | Machine state and power, the live readout while pulling, the last shot with its better/same/worse question and verdict, earlier shots as one-liners that expand. |
-| **Coffee** | The profile recommender, behind a button at the bottom — a weekly errand, not the front page. Bag scanning lives here. |
-| **Machine** | The Gaggiuino's own page, full screen. |
+| **Today** | Machine state and power, the live shot while you pull it, then the last shot: better/same/worse, grind, the advice and a taste note. |
+| **Shots** | Every shot, grouped by day. Tap one to open it with the same controls as Today. An unfiled shot can be put under any saved coffee. "Show older" loads more. |
+| **Coffees** | Your coffees. Add a bag by photo or by typing. A coffee's page has its details, the best profile with the reasons, a generated one, Compare and Push. |
+| **Machine** | Status, power, the machine's address, your preferences, what your shots taught it, the profiles on the machine, and the machine's own screen. |
 
-The three big numbers — seconds, bar, grams — are live during a shot and hold the
-last shot's values when idle, so the same slot always means the same thing.
+<p>
+  <img src="docs/images/phone-today.png" width="200" alt="The Today tab: a ring for the last shot, with seconds and grams.">
+  <img src="docs/images/phone-shots.png" width="200" alt="The Shots tab: shots grouped by day, each with a small ring.">
+  <img src="docs/images/phone-coffees.png" width="200" alt="The Coffees tab: the coffee being brewed, the others, and the ways to add one.">
+  <img src="docs/images/phone-coffee.png" width="200" alt="A coffee's page: its details and the best profile for it.">
+</p>
 
-Rate a shot, add a note like "sour and thin", and the verdict appears underneath.
+*Invented coffees and shots, simulated machine.*
+
+Each shot is drawn as a ring, thicker where the pressure was higher. A shot with no
+pressure curve is a thin circle. While a shot runs, the ring fills toward 60 seconds
+and shows time, pressure and grams ("—" if there is no scale reading).
+
 **Grind advice is text; recipe changes get a button.** "Grind one step finer" is
 something you do at the grinder, so there's nothing to press. "Raise the
-temperature 1°C" is something the app can push — that gets a `93° → 94°` button
+temperature 1°C" is something the app can push, so it gets a `93° → 94°` button
 which opens the usual preview-and-confirm. The asymmetry is deliberate and
 tested; a push button on a grind verdict would be theatre.
 
-Machine address and smart-plug status live behind the ⚙ — set once, not daily
-furniture.
-
 The interface is English only. Coffee *names* can still be Hebrew (or anything
-else) — inputs and rendered names keep `dir="auto"`.
+else): inputs and rendered names keep `dir="auto"`.
 
 ## CLI reference
 
@@ -392,7 +406,7 @@ recommend probe --host <machine-ip> --save
 `probe` is GET-only. It prints the live status payload, checks every field the
 shot listener needs, and flags anything the code assumes that your firmware
 doesn't send — run it after a firmware update. The web UI has the same address
-field in the Brewing card, and says why it can't connect when it can't.
+field on the Machine tab, and says why it can't connect when it can't.
 
 ---
 
@@ -435,27 +449,46 @@ and the full behaviour and phasing in [`docs/SPEC.md`](docs/SPEC.md).
 
 ## Reading a bag from a photo (optional)
 
-The photo/scan feature calls a vision model at runtime, so it needs **your own API
-key**. It auto-detects the provider from whichever key is set:
+On the Coffees tab, photograph a bag or choose several photos. Each bag becomes a card
+to check, and nothing is saved until you tap its **Save**. Only what is printed on the
+bag is filled in; if the roast level or name isn't there, the card asks you for it.
+Typing a coffee in works without any key.
+
+**A free Gemini key.** Sign in at [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
+with a Google account and create a key. Put it where the app runs, then restart it:
+
+| How you run it | Where the line `GEMINI_API_KEY=your-key` goes | Then run |
+|---|---|---|
+| Docker | `.env`, next to `compose.yaml` (start from `.env.example`) | `docker compose up -d` |
+| systemd service | `~/.config/gaggiuino-advisor.env` | `systemctl --user restart gaggiuino-advisor` |
+| `./serve` or the CLI | `export GEMINI_API_KEY=your-key` in the shell | start it again |
+
+**Know before you use it:** Google may use photos sent with a free key to improve its
+products ([pricing page](https://ai.google.dev/gemini-api/docs/pricing)). Don't
+photograph anything you wouldn't want used that way. The free tier also has limits;
+when they run out the app says so and typing still works.
+
+The photo is shrunk in the browser and sent through the app to the provider. This app
+does not keep it.
+
+Anthropic and OpenAI keys work too. With more than one key set, Anthropic is used
+first, then OpenAI, then Gemini:
 
 ```bash
 export ANTHROPIC_API_KEY=...        # uses Claude (default model: Haiku)
-# or
 export OPENAI_API_KEY=...           # uses GPT (default: gpt-4o-mini)
+export GEMINI_API_KEY=...           # uses Gemini (default: gemini-3.8-flash; if busy, one retry on gemini-3.5-flash-lite)
 # optional overrides:
-export GAGGIUINO_VISION_PROVIDER=anthropic|openai
+export GAGGIUINO_VISION_PROVIDER=gemini|anthropic|openai
 export GAGGIUINO_VISION_MODEL=<model-id>
 ```
-
-The image is downscaled in the browser before upload and sent to the chosen provider
-to be read; extracted values fill the form for you to review before recommending.
 
 ---
 
 ## Recording shots
 
 No memory card required: while the web UI is running it polls the machine's live telemetry and, when
-it detects a brew, records the whole trace. Set the **active coffee** in the UI (or
+it detects a brew, records the whole trace. Set the **active coffee** in the app (or
 press *"I'm brewing this"* on a recommendation) and the next shot is tagged to it;
 brews with nothing set are saved as *unassigned* to tag later. This feeds the
 recommender's history fast-path — a shot you liked becomes next time's recommendation.
@@ -562,8 +595,8 @@ Small, single-purpose modules under `src/advisor/`:
 | `generate.py`, `preview.py` | Builds a profile to fit a bean; draws what a profile commands. |
 | `roast.py`, `colorimetry.py` | Roast level measured from a photo. |
 | `shots.py` | Shot records + active-coffee state. |
-| `vision.py` | Photo → form fields via a switchable Anthropic/OpenAI vision model. |
-| `web.py` | Local web server + the single-page UI (English). |
+| `vision.py` | Photo → form fields via a switchable Gemini, Anthropic or OpenAI vision model. |
+| `web.py` | Local web server + the single-page phone app (English). |
 | `cli.py` | The `recommend` command. |
 | `validation.py` | JSON-schema validation + the safety bounds check. |
 

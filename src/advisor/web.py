@@ -8,7 +8,8 @@ the machine (dry run). Pushing requires an explicit button, shows the exact
 profile that would be sent plus a bounds check, and only sends after a second
 explicit confirm — the same "print the diff, ask, then push" contract.
 
-There is no login, so every POST is checked for where it came from: see `refusal`.
+There is no login, so every POST and every /api/ read is checked for where it came
+from: see `refusal`.
 
 After a shot the page asks one question, better, same or worse than the last
 one; rating and notes are under "More".
@@ -25,7 +26,7 @@ import pathlib
 import threading
 import time
 import urllib.parse
-from datetime import timedelta
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from advisor import (calibrate, capture, card, clock, coffee_input, diagnose, engine, jsonfile,
@@ -36,84 +37,123 @@ _MAX_BODY_BYTES = 12 * 1024 * 1024
 
 log = logging.getLogger(__name__)
 
+# Bricolage Grotesque, subset to Latin (OFL, see assets/OFL.txt).
+_FONT = pathlib.Path(__file__).resolve().parent / "assets" / "bricolage.woff2"
+
 _PAGE = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#120d0a">
 <title>Gaggiuino</title>
+<link rel="icon" href="data:,">
 <style>
+  @font-face { font-family:BG; src:url(/font.woff2) format("woff2"); font-weight:600 800; font-display:swap; }
   :root {
-    --bg:#0e0d0c; --panel:#171514; --line:#2a2624; --ink:#f0ebe4; --muted:#8b8178;
-    --accent:#e08b3e; --accent-dim:#7a4d22; --good:#4fb477; --warn:#d9a441; --bad:#e0604f;
-    --r:12px;
+    --bg:#120d0a; --panel:#241a14; --raised:#3a2a20; --line:#3a2a20; --ink:#fbeedd; --muted:#b59f92;
+    --accent:#d0a07c; --fill:#785441; --ring:#9a6a48; --track:#33251c; --dot:#e0b05c;
+    --good:#8fbf8a; --warn:#e0b05c; --bad:#ee7d6c;
+    --head:BG,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
   }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html, body { background:var(--bg); }
-  body { margin:0; color:var(--ink); font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
-  .wrap { max-width:640px; margin:0 auto; padding:14px 16px 72px; }
+  body { margin:0; color:var(--ink); font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width:430px; margin:0 auto;
+    padding:calc(env(safe-area-inset-top) + 18px) calc(env(safe-area-inset-right) + 20px)
+            calc(env(safe-area-inset-bottom) + 104px) calc(env(safe-area-inset-left) + 20px); }
   .num { font-variant-numeric:tabular-nums; }
+  h1, h2, h3, .btn, .vbtn, .pill, .big { font-family:var(--head); }
+  h1 { margin:0; font-size:32px; font-weight:800; letter-spacing:-.02em; line-height:1.15; }
   button, input, select { font:inherit; color:inherit; }
-  button { cursor:pointer; border:0; background:transparent; border-radius:10px; }
-  input, select { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:10px;
-    background:#0b0a09; color:var(--ink); font-size:15px; }
-  input:focus, select:focus { outline:none; border-color:var(--accent-dim); }
-  input::placeholder { color:#5d554e; }
+  button { cursor:pointer; border:0; background:transparent; border-radius:14px; min-height:44px; min-width:44px; }
+  input, select { width:100%; min-height:44px; padding:10px 12px; border:1px solid var(--line); border-radius:12px;
+    background:var(--bg); color:var(--ink); font-size:16px; }
+  input[type=checkbox] { min-height:0; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  input::placeholder { color:#998478; }
   a { color:var(--accent); }
 
-  /* top bar */
-  .top { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:4px 0 14px; }
-  .brand { font-size:15px; font-weight:700; letter-spacing:.02em; }
-  .brand span { color:var(--muted); font-weight:500; }
-  .topbtn { color:var(--muted); padding:7px 11px; border:1px solid var(--line); font-size:13px; font-weight:600; }
-  .topbtn:hover { color:var(--ink); border-color:var(--accent-dim); }
+  /* headings and the bottom tab bar */
+  .head { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:44px; margin-bottom:10px; }
+  .topbtn { padding:8px 15px; border-radius:99px; background:var(--panel); color:var(--accent); font-weight:600; }
+  nav { position:fixed; z-index:50; left:max(16px, calc(50% - 199px)); right:max(16px, calc(50% - 199px));
+    bottom:calc(env(safe-area-inset-bottom) + 12px); height:58px; border-radius:29px; background:#2e2119;
+    display:flex; align-items:center; justify-content:space-around; }
+  /* the page fades out under the bar and is solid down to the screen's edge */
+  body::after { content:""; position:fixed; z-index:49; left:0; right:0; bottom:0; pointer-events:none;
+    height:calc(env(safe-area-inset-bottom) + 100px); background:linear-gradient(transparent, var(--bg) 35%); }
+  nav button { min-width:64px; color:var(--muted); font-weight:600; font-size:14px; }
+  nav button[aria-current="page"] { color:var(--accent); }
+
+  /* the ring: one shot, thicker where the pressure was higher */
+  .ringbox { position:relative; display:grid; place-items:center; margin:6px 0 4px; }
+  .ringbox > svg { width:min(320px, 100%, 42vh); height:auto; overflow:visible; }
+  .mid { position:absolute; text-align:center; display:flex; flex-direction:column; gap:2px;
+    color:#d9c6b6; max-width:62%; }
+  /* a long profile name stays inside the ring: two lines, then an ellipsis */
+  .mid .pn { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+    overflow-wrap:anywhere; align-self:center; max-width:min(150px, 19.5vh); }
+  .big { font-size:60px; line-height:1; font-weight:800; color:var(--ink); }
+  .big small { font-size:26px; }
 
   /* machine status strip */
-  .status { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:2px 0 14px; }
+  .status { display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-height:44px; }
   .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); flex:none; }
-  .dot.on { background:var(--good); } .dot.hot { background:var(--accent); } .dot.off { background:#453f3a; }
-  .status .lbl { color:var(--muted); font-size:13px; }
-  .status .temp { font-size:15px; font-weight:700; }
-  .pill { margin-inline-start:auto; padding:7px 14px; border:1px solid var(--accent-dim);
-    color:var(--accent); font-size:13px; font-weight:700; }
+  .dot.on { background:var(--good); } .dot.hot { background:var(--dot); } .dot.off { background:#5a473b; }
+  .status .lbl { color:var(--muted); font-size:14px; }
+  .status .temp { font-size:16px; font-weight:700; }
+  .pill { padding:8px 15px; border-radius:99px; background:var(--panel); color:var(--accent); font-weight:600; }
+  .status .pill { margin-inline-start:auto; }
   .pill:disabled { opacity:.45; cursor:default; }
 
-  /* active coffee line */
-  .bean { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; padding:0 0 18px;
-    color:var(--muted); font-size:13px; }
-  .bean b { color:var(--ink); font-weight:600; font-size:14px; }
-  .bean button { color:var(--accent); font-size:13px; padding:2px 4px; }
+  /* Today: the ring, then the cards under it */
+  .heroNote { text-align:center; color:var(--muted); font-size:14px; margin:0 0 14px; }
+  .lab { color:var(--muted); font-size:14px; }
+  .bean { display:flex; align-items:center; gap:4px 8px; flex-wrap:wrap; color:var(--muted); font-size:14px; }
+  .bean b { color:var(--ink); }
+  .bean button { color:var(--accent); margin-inline-start:auto; }
+  .filed { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 
-  /* the hero readout */
-  .hero { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; padding:22px 0 8px;
-    border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
-  .hero .cell { text-align:center; }
-  .hero .v { font-size:34px; font-weight:700; letter-spacing:-.02em; line-height:1.1; }
-  .hero .u { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.09em; margin-top:3px; }
-  .hero.live .v { color:var(--accent); }
-  .heroNote { text-align:center; color:var(--muted); font-size:12px; padding:8px 0 0; }
+  /* while a shot runs */
+  body:not(.live) #liveBar, body:not(.live) #liveCards { display:none; }
+  body.live #todayHead, body.live #heroNote, body.live #lastShot, body.live #beanCard,
+  body.live[data-view="shot"] nav, body.live[data-view="shot"]::after { display:none; }
+  body.live #v-shot { display:flex; flex-direction:column; }
+  body.live #statusRow { order:1; }
+  #liveBar .pill:first-child { color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .two { display:flex; gap:10px; }
+  .two > * { flex:1; min-width:0; }
+  .val { display:flex; justify-content:space-between; align-items:baseline; font-family:var(--head); }
+  .val b { font-size:36px; font-weight:800; }
 
-  /* sections */
-  h2.sec { font-size:11px; text-transform:uppercase; letter-spacing:.1em; color:var(--muted);
-    font-weight:700; margin:26px 0 10px; }
-  .panel { background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:14px; }
+  /* sections and cards */
+  h2.sec { font-size:18px; margin:22px 2px 10px; }
+  .panel, .card { background:var(--panel); border-radius:18px; padding:14px 16px; }
+  .card { margin-bottom:10px; }
 
   /* push overrides */
-  .ovr { display:flex; gap:8px; margin:10px 0 4px; }
+  .ovr { display:flex; gap:8px; margin:10px 0 4px; align-items:flex-end; }
   .ovrf { flex:1; }
-  .ovrf label { display:block; color:var(--muted); font-size:11px; text-transform:uppercase;
+  .ovrf label { display:block; color:var(--muted); font-size:12px; text-transform:uppercase;
     letter-spacing:.07em; margin-bottom:4px; }
   .ovrf input { width:100%; }
   .ovrf .was { display:block; color:var(--muted); font-size:11px; margin-top:3px; min-height:14px; }
   .ovrf input.changed { border-color:var(--accent); color:var(--accent); }
-  .ovrRemember { display:block; color:var(--muted); font-size:12px; margin:6px 0 10px; }
+  .ovrRemember { display:flex; align-items:center; min-height:44px; color:var(--muted); font-size:12px; }
   .ovrRemember input { width:auto; margin-inline-end:6px; }
 
   /* profile comparison */
-  .simcard { background:var(--panel); border:1px solid var(--line); border-radius:var(--r);
-    padding:12px 13px; margin-bottom:10px; }
+  .simcard { background:var(--panel); border:1px solid transparent; border-radius:18px;
+    padding:14px; margin-bottom:10px; }
   .simcard.out { opacity:.55; }
+  .simcard summary { display:block; min-height:44px; cursor:pointer; list-style:none; }
+  .simcard summary::-webkit-details-marker { display:none; }
+  .simcard .one { display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden;
+    color:var(--muted); font-size:14px; margin-top:3px; }
+  .simcard[open] .one { display:none; }
+  .simcard > svg { margin-top:12px; }
   .simcard .hd { display:flex; justify-content:space-between; align-items:baseline; gap:10px; }
   .simcard .nm { font-size:14px; font-weight:600; }
   .simcard .sc { font-variant-numeric:tabular-nums; font-size:16px; font-weight:700; color:var(--accent); }
@@ -128,11 +168,9 @@ _PAGE = """<!doctype html>
     font-size:12px; color:var(--ink); }
   .simcard .real b { color:var(--accent); }
   .simcard .twin { color:var(--muted); font-size:11px; margin-top:3px; }
-  .simcard .tasteline { font-size:13px; line-height:1.55; margin:8px 0 2px; }
   .simcard li.tst { color:var(--ink); }
   .simcard li.tst .bc { color:var(--muted); font-size:11px; }
   .simcard.isref { border-color:var(--accent); }
-  .simcard .ref { color:var(--accent); font-size:12px; margin-top:7px; }
 
   /* machine profiles */
   .fam { border-top:1px solid var(--line); padding:9px 0; }
@@ -158,8 +196,8 @@ _PAGE = """<!doctype html>
 
   /* rating */
   .vrow { display:flex; gap:8px; margin-bottom:10px; }
-  .vbtn { flex:1; min-height:44px; border:1px solid var(--line); font-weight:600; }
-  .vbtn[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); background:rgba(224,139,62,.1); }
+  .vbtn { flex:1; min-height:48px; background:var(--raised); font-weight:700; }
+  .vbtn[aria-pressed="true"] { background:var(--fill); box-shadow:inset 0 0 0 2px var(--accent); }
   .vbtn:disabled { opacity:.45; cursor:default; }
   .grindrow { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   .grindrow input.grind { width:130px; }
@@ -167,49 +205,72 @@ _PAGE = """<!doctype html>
   .more { margin-top:4px; }
   .more summary { line-height:44px; cursor:pointer; color:var(--muted); font-weight:600; font-size:13px; }
   .stars { display:flex; gap:7px; }
-  .star { width:38px; height:38px; border:1px solid var(--line); color:var(--muted);
-    font-size:14px; font-weight:700; }
-  .star.on { border-color:var(--accent); color:var(--accent); background:rgba(224,139,62,.1); }
+  .star { width:44px; height:44px; background:var(--raised); color:var(--muted); font-weight:700; }
+  .star.on { background:var(--fill); color:var(--ink); }
   .actrow { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
   .rrow { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+  .card > .rrow:first-child { margin-top:0; }
+  .taste summary { display:flex; justify-content:space-between; align-items:center; min-height:44px;
+    cursor:pointer; list-style:none; }
+  .taste summary::-webkit-details-marker { display:none; }
+  .taste summary em { font-style:normal; color:var(--accent); }
+  .verdict + .taste { border-top:1px solid var(--line); margin-top:10px; }
+  .card > .more, details.more.card { padding-block:0; margin-top:0; }
+  details.more.card[open] { padding-bottom:14px; }
   .rrow input.notes { flex:1; min-width:150px; }
   .rrow input.yield { max-width:86px; }
   .profrow { display:flex; gap:8px; align-items:center; margin-top:10px; }
   .profrow select { flex:1; min-width:0; }
   .profrow .lbl { color:var(--muted); font-size:12px; white-space:nowrap; }
-  .btn { padding:10px 16px; border:1px solid var(--line); color:var(--ink); font-size:14px; font-weight:600; }
-  .btn:hover { border-color:var(--accent-dim); }
-  .btn.primary { background:var(--accent); color:#17120c; border-color:var(--accent); }
+  .btn { padding:11px 18px; border-radius:16px; background:var(--raised); color:var(--ink); font-weight:700; }
+  .btn.primary { background:var(--fill); }
   .btn.primary:disabled { opacity:.45; cursor:default; }
 
   /* verdict */
-  .verdict { margin-top:12px; border-inline-start:2px solid var(--accent); padding:2px 0 2px 12px; }
-  .verdict h3 { margin:0 0 6px; font-size:16px; font-weight:700; }
-  .verdict li { color:var(--muted); font-size:13.5px; margin:3px 0; list-style:none; }
+  .verdict h3 { margin:2px 0 8px; font-size:19px; font-weight:700; }
+  .verdict li { color:var(--muted); font-size:14px; margin:3px 0; list-style:none; }
   .verdict ul { margin:0; padding:0; }
   .verdict .then { color:var(--muted); font-size:13px; margin-top:8px; font-style:italic; }
   .conf { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.08em; }
 
-  /* shot rows */
-  .row1 { display:flex; align-items:center; gap:10px; width:100%; padding:11px 2px;
-    border-bottom:1px solid var(--line); text-align:start; }
-  .row1:hover { background:rgba(255,255,255,.02); }
-  .row1 .t { color:var(--muted); font-size:12.5px; width:44px; flex:none; }
-  .row1 .n { font-size:13.5px; font-weight:600; width:104px; flex:none; }
-  .row1 .st { color:var(--accent); font-size:12px; letter-spacing:.06em; width:56px; flex:none; }
-  .row1 .vd { color:var(--muted); font-size:12.5px; flex:1; overflow:hidden;
-    text-overflow:ellipsis; white-space:nowrap; }
-  .row1 .ch { color:var(--muted); flex:none; transition:transform .15s; }
+  /* shot rows, a card per day */
+  .list { padding:2px 14px; }
+  .row1 { display:flex; align-items:center; gap:12px; width:100%; padding:8px 0; border-radius:0;
+    border-top:1px solid var(--line); text-align:start; }
+  .row1:first-child { border-top:0; }
+  .row1 > svg { flex:none; }
+  .row1 .txt { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .row1 .txt b { font-family:var(--head); }
+  .row1 .txt span { color:var(--muted); font-size:14px; }
+  .row1 .ch { color:var(--muted); font-size:22px; flex:none; transition:transform .15s; }
   .row1[aria-expanded="true"] .ch { transform:rotate(90deg); }
-  .detail { padding:12px 2px 18px; border-bottom:1px solid var(--line); }
+  .detail { padding:4px 0 8px; }
+  .detail .card, .detail .chart:not(:empty) { background:#2e2119; }
+  /* coffees: label and value rows, and a bag being checked */
+  .kv { display:flex; align-items:center; justify-content:space-between; gap:14px; min-height:44px;
+    padding:8px 0; border-top:1px solid var(--line); }
+  .kv:first-child { border-top:0; }
+  .kv > span:last-child { color:var(--accent); text-align:end; }
+  label.kv > span:last-child { text-align:start; }
+  label.kv { flex-direction:column; align-items:stretch; gap:6px; }
+  button.row1 .txt { padding:4px 0; }
+  .row1 .txt [dir] { text-align:left; }   /* a Hebrew name lines up with its row */
+  .bag { margin-bottom:22px; }
+  .bag h2 { margin:0 0 10px; font-size:26px; }
+  .bag .note { color:var(--warn); font-size:13px; margin-bottom:8px; }
+  #scanRing .mid b { font:700 20px/1.25 var(--head); color:var(--ink); }
+  #scanRing:empty { display:none; }
+  body[data-view="scan"] nav, body[data-view="scan"]::after { display:none; }
   .flags { color:var(--warn); font-size:12.5px; margin-bottom:8px; }
 
-  .chart svg { width:100%; height:auto; display:block; margin-top:10px; }
+  .chart:not(:empty) { background:var(--panel); border-radius:18px; padding:8px 10px 10px; margin:10px 0; }
+  .simcard .chart:not(:empty), .simcard > svg { background:none; padding:0; }
+  .chart svg { width:100%; height:auto; display:block; }
   /* Uniform scaling now: the chart used to be stretched to a fixed height, which
      would stretch the axis labels with it. A slightly shorter chart with legible
      numbers beats a taller one with squashed ones. */
-  .chart .ax { fill:var(--muted); font-size:9px; font-variant-numeric:tabular-nums; }
-  .legend { display:flex; gap:14px; font-size:11px; color:var(--muted); margin-top:4px; flex-wrap:wrap; }
+  .ax { fill:var(--muted); font-size:13.5px; font-variant-numeric:tabular-nums; }
+  .legend { display:flex; gap:4px 14px; font-size:12px; color:var(--muted); margin-top:4px; flex-wrap:wrap; }
   .legend i { display:inline-block; width:10px; height:2px; vertical-align:middle; margin-inline-end:5px; }
   .legend b { font-weight:600; font-variant-numeric:tabular-nums; color:var(--ink); }
 
@@ -219,18 +280,17 @@ _PAGE = """<!doctype html>
   .banner.bad { border-color:var(--bad); color:var(--bad); }
   .banner.warn { border-color:var(--warn); color:var(--warn); }
 
-  .bigbtn { display:block; width:100%; margin-top:30px; padding:15px; border:1px dashed var(--line);
-    color:var(--muted); font-size:14px; font-weight:600; }
-  .bigbtn:hover { color:var(--accent); border-color:var(--accent-dim); }
+  .bigbtn { display:block; width:100%; margin-top:10px; padding:15px; background:var(--panel);
+    border-radius:16px; font-weight:700; font-family:var(--head); }
 
   /* coffee form */
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
   .f { margin-bottom:12px; }
   .f label { display:block; font-size:12px; font-weight:600; color:var(--muted); margin-bottom:5px; }
   .tabs { display:flex; gap:6px; margin:0 0 14px; border-bottom:1px solid var(--line); }
-  .tab { background:none; border:0; border-bottom:2px solid transparent; color:var(--muted);
+  .tab { background:none; border:0; border-radius:0; border-bottom:2px solid transparent; color:var(--muted);
          font:inherit; font-size:13px; font-weight:600; padding:7px 10px; cursor:pointer; }
-  .tab.on { color:var(--fg); border-bottom-color:var(--accent); }
+  .tab.on { color:var(--ink); border-bottom-color:var(--accent); }
   .ph { display:grid; grid-template-columns:82px 1fr; gap:4px 10px; padding:9px 0;
         border-bottom:1px solid var(--line); font-size:13px; }
   .ph b { font-weight:600; }
@@ -239,12 +299,12 @@ _PAGE = """<!doctype html>
              padding:9px 11px; margin:14px 0 0; font-size:12.5px; color:var(--muted);
              line-height:1.55; border-radius:0 5px 5px 0; }
   .f.chk { display:flex; align-items:flex-end; }
-  .f.chk label { display:flex; align-items:center; gap:7px; margin:0 0 9px; cursor:pointer; }
+  .f.chk label { display:flex; align-items:center; gap:7px; min-height:44px; margin:0; cursor:pointer; }
   .f.chk input { width:auto; margin:0; }
   @keyframes flash { from { border-color:var(--accent); } to { border-color:var(--line); } }
   .filled { animation:flash 1.2s ease-out; }
   .chips { display:flex; gap:7px; flex-wrap:wrap; margin:12px 0; }
-  .chip { background:#0b0a09; border:1px solid var(--line); border-radius:999px; padding:5px 12px; font-size:13px; }
+  .chip { background:var(--bg); border:1px solid var(--line); border-radius:999px; padding:5px 12px; font-size:13px; }
   .alt { border-top:1px solid var(--line); padding-top:11px; margin-top:11px; }
   .alt b { display:block; font-size:14px; }
   .alt .why { color:var(--muted); font-size:13px; }
@@ -254,35 +314,37 @@ _PAGE = """<!doctype html>
   #machine.on { display:block; }
   #machine iframe { width:100%; height:100%; border:0; display:block; }
   #machineBack { position:fixed; top:calc(env(safe-area-inset-top) + 10px); inset-inline-start:10px;
-    z-index:61; background:rgba(14,13,12,.92); border:1px solid var(--line); color:var(--ink);
+    z-index:61; background:rgba(18,13,10,.92); border:1px solid var(--line); color:var(--ink);
     padding:8px 14px; font-size:13px; font-weight:600; backdrop-filter:blur(6px); }
-  #machineOff { padding:24px; }
+  #machineOff { padding:calc(env(safe-area-inset-top) + 66px) 24px 24px; }   /* clear of "back" */
 
   /* sheets */
   .sheet { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:70; display:none;
     align-items:flex-end; justify-content:center; }
   .sheet.on { display:flex; }
-  .sheet > div { background:var(--panel); border:1px solid var(--line); border-radius:16px 16px 0 0;
-    padding:20px; width:100%; max-width:640px; max-height:88vh; overflow:auto; }
-  @media (min-width:700px) { .sheet { align-items:center; } .sheet > div { border-radius:16px; } }
+  .sheet > div { background:var(--panel); border-radius:22px 22px 0 0;
+    padding:20px 20px calc(env(safe-area-inset-bottom) + 20px); width:100%; max-width:430px;
+    max-height:88vh; overflow:auto; }
   .sheet h3 { margin:0 0 4px; font-size:17px; }
-  pre { background:#0b0a09; border:1px solid var(--line); border-radius:10px; padding:11px;
+  #modalChanges { margin:0 0 10px; padding-inline-start:18px; text-align:left; }
+  #modalChanges:empty { display:none; }
+  pre { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:11px;
     overflow:auto; font-size:11.5px; max-height:230px; margin:10px 0; }
+  @media (prefers-reduced-motion:reduce) {
+    * { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
+  }
 </style>
 </head>
 <body>
 
-<!-- ─────────── SHOT (home) ─────────── -->
+<!-- ─────────── TODAY ─────────── -->
 <div class="wrap" id="v-shot">
-  <div class="top">
-    <div class="brand">gaggiuino <span>advisor</span></div>
-    <div style="display:flex; gap:8px">
-      <button class="topbtn" id="settingsBtn" title="Settings">⚙</button>
-      <button class="topbtn" id="machineBtn">machine</button>
-    </div>
+  <div class="head" id="todayHead"><h1 id="todayTitle">Today's shot</h1></div>
+  <div class="head" id="liveBar">
+    <span class="pill" id="liveCoffee" dir="auto"></span><span class="pill num" id="liveTemp"></span>
   </div>
 
-  <div class="status">
+  <div class="status" id="statusRow">
     <span class="dot off" id="dot"></span>
     <span class="temp num" id="temp">—</span>
     <span class="lbl" id="statusLbl">connecting…</span>
@@ -290,67 +352,86 @@ _PAGE = """<!doctype html>
   </div>
   <div id="warnBox"></div>
 
-  <div class="bean">
-    <b id="beanName">No coffee selected</b>
-    <span id="beanProfile"></span>
-    <button id="changeBean">change</button>
+  <div class="ringbox" id="hero"></div>
+  <div class="heroNote" id="heroNote" dir="auto"></div>
+  <div class="two" id="liveCards">
+    <div class="card"><div class="lab">Pressure</div>
+      <div class="val num"><b id="livePressure">—</b><span>bar</span></div></div>
+    <div class="card"><div class="lab">In the cup</div>
+      <div class="val num"><b id="liveGrams">—</b><span>g</span></div></div>
   </div>
-
-  <div class="hero" id="hero">
-    <div class="cell"><div class="v num" id="h1">—</div><div class="u" id="u1">seconds</div></div>
-    <div class="cell"><div class="v num" id="h2">—</div><div class="u">bar</div></div>
-    <div class="cell"><div class="v num" id="h3">—</div><div class="u">grams</div></div>
-  </div>
-  <div class="heroNote" id="heroNote"></div>
 
   <div id="lastShot"></div>
 
-  <h2 class="sec">Earlier</h2>
-  <div id="shotList"><div class="muted">No shots recorded yet.</div></div>
+  <div class="card bean" id="beanCard">
+    <span>Brewing</span>
+    <b id="beanName" dir="auto">No coffee selected</b>
+    <span id="beanProfile" dir="auto"></span>
+    <button id="changeBean">change</button>
+  </div>
+</div>
 
-  <button class="bigbtn" id="toCoffee">Switching coffee? Get a profile →</button>
-  <button class="bigbtn" id="toSim" style="margin-top:8px">Compare every profile for a bean →</button>
+<!-- ─────────── SHOTS ─────────── -->
+<div class="wrap" id="v-shots" style="display:none">
+  <div class="head"><h1>Shots</h1></div>
+  <div id="shotList"><div class="muted">No shots recorded yet.</div></div>
+  <button class="bigbtn" id="olderBtn" style="display:none">Show older</button>
 </div>
 
 <!-- ─────────── COFFEE (recommender) ─────────── -->
 <div class="wrap" id="v-sim" style="display:none">
-  <div class="top">
-    <button class="topbtn" id="backFromSim">← back</button>
-    <div class="brand">compare profiles</div>
-    <span></span>
-  </div>
-  <div class="f"><label>Which bean?</label>
+  <div class="head"><button class="topbtn" id="backFromSim">‹ Back</button></div>
+  <h1 style="margin-bottom:14px">Compare</h1>
+  <div class="f"><label for="simSel">Which bean?</label>
     <select id="simSel"><option value="">— pick a saved coffee —</option></select>
   </div>
-  <div class="f" id="simRefWrap" style="display:none"><label>Compared against</label>
+  <div class="f" id="simRefWrap" style="display:none"><label for="simRef">Compared against</label>
     <select id="simRef"></select>
   </div>
-  <div class="muted" style="font-size:11px; line-height:1.5; margin:8px 0 14px">
+  <details class="more" style="margin-bottom:8px"><summary>How to read this</summary>
+  <div class="muted">
     Every profile is described as a <b>difference from the one above</b> — same bean, same
     grind, same dose. These are directions, not promises: your grind moves the cup further
     than any of them. The curves are what each profile <b>commands</b>; phase lengths are
     ceilings and most end early on the conditions marked under them.
-  </div>
+  </div></details>
   <div id="simList"></div>
 </div>
 
 <div class="wrap" id="v-coffee" style="display:none">
-  <div class="top">
-    <button class="topbtn" id="backFromCoffee">← back</button>
-    <div class="brand">new coffee</div>
-    <button class="topbtn" id="scanBtn">📷 scan</button>
+  <div class="head"><h1>Coffees</h1><button class="topbtn" id="addBtn">+ Add</button></div>
+  <div id="coffeeList"></div>
+  <h2 class="sec">Add coffees</h2>
+  <div class="card list" id="addRows">
+    <button class="row1" id="addOne"><span class="txt">Photograph a bag</span><span class="ch" aria-hidden="true">›</span></button>
+    <button class="row1" id="addMany"><span class="txt">Choose several photos</span><span class="ch" aria-hidden="true">›</span></button>
+    <button class="row1" id="addType"><span class="txt">Type it in</span><span class="ch" aria-hidden="true">›</span></button>
   </div>
-  <input id="scanFile" type="file" accept="image/*" capture="environment" hidden>
-  <div class="muted" id="scanStatus" style="margin-bottom:12px"></div>
+  <div class="muted" id="scanHelp"></div>
+  <input id="scanOne" type="file" accept="image/*" capture="environment" hidden>
+  <input id="scanMany" type="file" accept="image/*" multiple hidden>
+</div>
 
-  <div class="f">
-    <label>Reuse a saved coffee</label>
-    <select id="savedSel"><option value="">— none —</option></select>
-  </div>
+<!-- one coffee -->
+<div class="wrap" id="v-bean" style="display:none">
+  <div class="head"><button class="topbtn" id="beanBack">‹ Coffees</button><button class="topbtn" id="beanEdit">Edit</button></div>
+  <div class="lab" id="beanRoaster" dir="auto"></div>
+  <h1 id="beanTitle" dir="auto"></h1>
+  <div class="flags" id="beanNote" role="status"></div>
+  <div class="card list" id="beanFacts" style="margin-top:12px"></div>
+  <h2 class="sec">Best profile for it</h2>
+  <div id="result"></div>
+  <button class="bigbtn" id="beanDelete" style="color:var(--bad)">Delete this coffee</button>
+</div>
 
+<!-- type it in, or edit -->
+<div class="wrap" id="v-form" style="display:none">
+  <div class="head"><button class="topbtn" id="formBack">‹ Back</button></div>
+  <h1 id="formTitle" style="margin-bottom:6px">Type it in</h1>
+  <div class="muted" id="formHint" style="margin-bottom:12px"></div>
   <form id="form">
     <div class="f">
-      <label>Roast level *</label>
+      <label for="roastLevel">Roast level *</label>
       <select id="roastLevel" required>
         <option value="">Choose…</option>
         <option value="light">light</option>
@@ -361,60 +442,59 @@ _PAGE = """<!doctype html>
       </select>
     </div>
     <div class="grid2">
-      <div class="f"><label>Process</label>
+      <div class="f"><label for="name">Name *</label><input id="name" dir="auto" autocomplete="off" required></div>
+      <div class="f"><label for="roaster">Roaster</label><input id="roaster" dir="auto" autocomplete="off"></div>
+      <div class="f"><label for="process">Process</label>
         <select id="process"><option value="">—</option><option>washed</option><option>natural</option>
         <option>honey</option><option>anaerobic</option><option>other</option></select></div>
-      <div class="f"><label>Roast date (DD-MM)</label><input id="roastDate" dir="auto" placeholder="13-08" autocomplete="off"></div>
-      <div class="f"><label>Name</label><input id="name" dir="auto" autocomplete="off"></div>
-      <div class="f"><label>Roaster</label><input id="roaster" dir="auto" autocomplete="off"></div>
-      <div class="f"><label>Origin</label><input id="area" dir="auto" placeholder="Yirgacheffe, Ethiopia" autocomplete="off"></div>
-      <div class="f"><label>Variety</label><input id="variety" dir="auto" placeholder="Geisha" autocomplete="off"></div>
-      <div class="f"><label>Altitude (m)</label><input id="altitude" dir="auto" placeholder="1800 or 1500-1800" autocomplete="off"></div>
-      <div class="f"><label>Tasting notes</label><input id="notes" dir="auto" placeholder="floral, honey, lemon" autocomplete="off"></div>
-      <div class="f"><label>Robusta %</label><input id="robusta" dir="auto" placeholder="0" autocomplete="off"></div>
+      <div class="f"><label for="roastDate">Roast date (DD-MM)</label><input id="roastDate" dir="auto" placeholder="13-08" autocomplete="off"></div>
+      <div class="f"><label for="area">Origin</label><input id="area" dir="auto" placeholder="Yirgacheffe, Ethiopia" autocomplete="off"></div>
+      <div class="f"><label for="variety">Variety</label><input id="variety" dir="auto" placeholder="Geisha" autocomplete="off"></div>
+      <div class="f"><label for="altitude">Altitude (m)</label><input id="altitude" dir="auto" placeholder="1800 or 1500-1800" autocomplete="off"></div>
+      <div class="f"><label for="notes">Tasting notes</label><input id="notes" dir="auto" placeholder="floral, honey, lemon" autocomplete="off"></div>
+      <div class="f"><label for="robusta">Robusta %</label><input id="robusta" dir="auto" placeholder="0" autocomplete="off"></div>
       <div class="f chk"><label><input type="checkbox" id="isBlend"> It's a blend</label></div>
     </div>
-    <div class="err" id="formErr" style="margin-bottom:10px"></div>
-    <button class="btn primary" type="submit" style="width:100%">Recommend a profile</button>
+    <div class="err" id="formErr" role="alert" style="margin-bottom:10px"></div>
+    <button class="btn primary" type="submit" style="width:100%">Save coffee</button>
   </form>
-
-  <div id="result"></div>
-
-  <h2 class="sec">Saved coffees</h2>
-  <div id="managePanel"></div>
-
-  <h2 class="sec">On the machine</h2>
-  <div id="machinePanel" class="muted">—</div>
 </div>
 
-<!-- ─────────── MACHINE (full screen) ─────────── -->
-<div id="machine">
-  <button id="machineBack">← back</button>
-  <iframe id="machineFrame" title="Gaggiuino"></iframe>
-  <div id="machineOff" style="display:none"></div>
+<!-- photos being read, then checked -->
+<div class="wrap" id="v-scan" style="display:none">
+  <div class="head"><button class="topbtn" id="scanCancel">Cancel</button><span class="pill num" id="scanCount"></span></div>
+  <div class="ringbox" id="scanRing"></div>
+  <div id="bags"></div>
 </div>
 
-<!-- ─────────── sheets ─────────── -->
-<div class="sheet" id="settingsSheet"><div>
-  <h3>Settings</h3>
-  <div class="muted" style="margin-bottom:14px">Set once; everything else lives on the main screen.</div>
-  <div class="f"><label>Machine address</label>
-    <div style="display:flex; gap:8px">
-      <input id="machineHost" dir="ltr" placeholder="gaggiuino.local">
-      <button class="btn" id="machineHostBtn">Save</button>
-    </div>
-    <div class="muted" style="margin-top:6px" id="hostHint"></div>
+<!-- ─────────── MACHINE ─────────── -->
+<div class="wrap" id="v-machine" style="display:none">
+  <div class="head"><h1>Machine</h1></div>
+  <div class="card">
+    <div class="status"><span class="dot off" id="mDot"></span><span class="temp num" id="mTemp">—</span>
+      <span class="lbl" id="mStatus">connecting…</span>
+      <button class="pill" id="mPower" style="display:none"></button></div>
+    <div class="muted" id="plugInfo">—</div>
   </div>
-  <div class="f"><label>Smart plug</label><div class="muted" id="plugInfo">—</div></div>
-  <div class="f"><label>Your standing preferences</label>
-    <div class="muted" style="font-size:11px; line-height:1.5; margin-bottom:8px">
+  <div class="card">
+    <div class="f" style="margin:0"><label for="machineHost">Machine address</label>
+      <div style="display:flex; gap:8px">
+        <input id="machineHost" dir="ltr" placeholder="gaggiuino.local">
+        <button class="btn" id="machineHostBtn">Save</button>
+      </div>
+      <div class="muted" style="margin-top:6px" id="hostHint"></div>
+    </div>
+  </div>
+  <h2 class="sec">Your preferences</h2>
+  <div class="card">
+    <div class="muted" style="margin-bottom:8px">
       Applied to every recommendation, before the 88–96°C limit. A number pinned to a
       specific bean beats these.
     </div>
     <div class="ovr">
-      <div class="ovrf"><label>Temperature °C</label>
+      <div class="ovrf"><label for="prefTemp">Temperature °C</label>
         <input id="prefTemp" type="number" step="0.5" inputmode="decimal"></div>
-      <div class="ovrf"><label>Ratio</label>
+      <div class="ovrf"><label for="prefRatio">Ratio</label>
         <input id="prefRatio" type="number" step="0.05" inputmode="decimal"></div>
     </div>
     <div id="prefSummary" class="muted" style="font-size:11px; margin-top:6px"></div>
@@ -423,45 +503,64 @@ _PAGE = """<!doctype html>
       <button class="btn" id="prefReset">Clear</button>
     </div>
   </div>
-  <div class="f"><label>What your shots have taught it</label>
+  <h2 class="sec">What your shots taught it</h2>
+  <div class="card">
     <div id="calibBody" class="muted">—</div>
     <div style="display:flex; gap:8px; margin-top:10px">
       <button class="btn" id="calibToggle">—</button>
       <button class="btn" id="calibRefresh">Recompute</button>
     </div>
   </div>
-  <button class="btn" id="settingsClose" style="width:100%; margin-top:8px">Close</button>
-</div></div>
+  <h2 class="sec">On the machine</h2>
+  <div id="machinePanel" class="muted">—</div>
+  <button class="bigbtn" id="machineBtn">Open the machine's screen</button>
+</div>
 
-<div class="sheet" id="beanSheet"><div>
-  <h3>Which coffee are you brewing?</h3>
+<nav aria-label="Sections">
+  <button data-tab="shot">Today</button>
+  <button data-tab="shots">Shots</button>
+  <button data-tab="coffee">Coffees</button>
+  <button data-tab="machine">Machine</button>
+</nav>
+
+<!-- ─────────── the machine's own screen (full screen) ─────────── -->
+<div id="machine">
+  <button id="machineBack">← back</button>
+  <iframe id="machineFrame" title="Gaggiuino"></iframe>
+  <div id="machineOff" style="display:none"></div>
+</div>
+
+<!-- ─────────── sheets ─────────── -->
+<div class="sheet" id="beanSheet"><div role="dialog" aria-modal="true" aria-labelledby="beanSheetTitle" tabindex="-1">
+  <h3 id="beanSheetTitle">Which coffee are you brewing?</h3>
   <div class="muted" style="margin-bottom:14px">Shots get filed against this.</div>
-  <select id="activeSel"><option value="">— none —</option></select>
+  <select id="activeSel" aria-label="Coffee"><option value="">— none —</option></select>
   <div style="display:flex; gap:8px; margin-top:14px">
     <button class="btn primary" id="activeSetBtn" style="flex:1">Set</button>
     <button class="btn" id="beanClose">Cancel</button>
   </div>
 </div></div>
 
-<div class="sheet" id="pushSheet"><div>
-  <h3>Push to the machine?</h3>
+<div class="sheet" id="pushSheet"><div role="dialog" aria-modal="true" aria-labelledby="pushSheetTitle" tabindex="-1">
+  <h3 id="pushSheetTitle">Push to the machine?</h3>
   <div class="ovr">
-    <div class="ovrf"><label>Temperature °C</label>
+    <div class="ovrf"><label for="ovrTemp">Temperature °C</label>
       <input id="ovrTemp" type="number" step="0.5" inputmode="decimal">
       <span class="was" id="wasTemp"></span></div>
-    <div class="ovrf"><label>Dose g</label>
+    <div class="ovrf"><label for="ovrDose">Dose g</label>
       <input id="ovrDose" type="number" step="0.1" inputmode="decimal">
       <span class="was" id="wasDose"></span></div>
-    <div class="ovrf"><label>Yield g</label>
+    <div class="ovrf"><label for="ovrYield">Yield g</label>
       <input id="ovrYield" type="number" step="0.5" inputmode="decimal">
       <span class="was" id="wasYield"></span></div>
   </div>
   <div class="err" id="ovrErr"></div>
   <label class="ovrRemember"><input type="checkbox" id="ovrRemember">
     Remember these for this bean</label>
-  <p id="modalWillDo" class="muted"></p>
-  <p id="modalBounds"></p>
-  <pre id="modalProfile" dir="ltr"></pre>
+  <p id="modalWillDo"></p>
+  <ul id="modalChanges" dir="ltr"></ul>
+  <p id="modalBounds" role="status"></p>
+  <details class="more"><summary>Raw JSON</summary><pre id="modalProfile" dir="ltr"></pre></details>
   <div style="display:flex; gap:8px">
     <button class="btn primary" id="modalConfirm">Confirm push</button>
     <button class="btn" id="modalCancel">Cancel</button>
@@ -472,17 +571,41 @@ _PAGE = """<!doctype html>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let lastShots = [], older = [], noOlder = false, shotSig = null;
 let savedCoffees = [], lastRec = null, lastSavedId = null,
     lastCoffeeName = "", lastCoffeeRoaster = "", pending = null,
     machineHost = null, frameLoaded = false, expanded = null, latestShot = null;
 
 // ── views ───────────────────────────────────────────────────────────────
+const VIEWS = ["shot", "shots", "coffee", "bean", "form", "scan", "sim", "machine"];
+// Screens reached from a tab. They share one history entry, so the phone's back
+// button goes up a screen instead of leaving.
+const SUB = ["bean", "form", "scan", "sim"];
+let formFor = {kind: "new"}, simFrom = "coffee", bags = [];
+const unsavedBags = () => bags.some(b => b.status !== "saved");
+const parentView = v => v === "sim" ? simFrom
+  : v !== "form" ? "coffee"
+  : formFor.kind === "bag" ? "scan" : formFor.kind === "edit" ? "bean" : "coffee";
+
 function showView(v) {
-  $("v-shot").style.display   = (v === "shot")   ? "" : "none";
-  $("v-coffee").style.display = (v === "coffee") ? "" : "none";
-  $("v-sim").style.display    = (v === "sim")    ? "" : "none";
-  $("machine").classList.toggle("on", v === "machine");
-  if (v === "machine") loadFrame();
+  const from = document.body.dataset.view;
+  const reviewing = from === "scan" || (from === "form" && formFor.kind === "bag");
+  if (reviewing && v !== "scan" && !(v === "form" && formFor.kind === "bag")) {
+    if (unsavedBags() && !confirm("Leave without saving these bags?")) return false;
+    bags = [];
+  }
+  for (const n of VIEWS) $("v-" + n).style.display = n === v ? "" : "none";
+  const tab = SUB.includes(v) ? "coffee" : v;
+  document.querySelectorAll("nav button").forEach(b => {
+    if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  document.body.dataset.view = v;
+  // Today and Shots can show the same shot: redraw, so both have what was typed.
+  if (lastShots.length) { shotSig = null; renderShots(lastShots); }
+  if (v === "machine") { loadPrefs(); loadCalibration(); loadMachineProfiles(); }
+  window.scrollTo(0, 0);
+  if (SUB.includes(v)) { if (!history.state) history.pushState({sub: true}, ""); }
+  else if (history.state && history.state.sub) history.back();
   try { localStorage.setItem("gpa-view", v); } catch (e) {}
 }
 function loadFrame() {
@@ -490,21 +613,84 @@ function loadFrame() {
   frameLoaded = true;
   $("machineFrame").src = `http://${machineHost}/`;
 }
-$("machineBtn").onclick    = () => showView("machine");
-$("machineBack").onclick   = () => showView("shot");
-$("toCoffee").onclick      = () => { showView("coffee"); window.scrollTo(0,0); };
-$("backFromCoffee").onclick= () => { showView("shot"); window.scrollTo(0,0); };
-$("toSim").onclick         = () => { showView("sim"); window.scrollTo(0,0); fillSimPicker(); };
-$("backFromSim").onclick   = () => { showView("shot"); window.scrollTo(0,0); };
 
-const sheet = (id, on) => $(id).classList.toggle("on", on);
-$("settingsBtn").onclick   = () => { sheet("settingsSheet", true); loadPrefs(); loadCalibration(); };
-$("settingsClose").onclick = () => sheet("settingsSheet", false);
-$("changeBean").onclick    = () => sheet("beanSheet", true);
+// A sheet takes focus while open and gives it back to what opened it.
+let opener = null;
+function layer(el, on) {
+  el.classList.toggle("on", on);
+  if (!el.matches(".sheet")) return;
+  if (on) { opener = document.activeElement; el.firstElementChild.focus(); }
+  else if (opener) { opener.focus(); opener = null; }
+}
+
+// Sheets and the machine's screen sit on top of a tab. Opening one adds a
+// history entry, so the phone's back button closes it instead of leaving.
+function sheet(id, on) {
+  const el = $(id);
+  if (el.classList.contains("on") === on) return;
+  layer(el, on);
+  if (on) history.pushState({layer: id}, "");
+  else if (history.state && history.state.layer === id) history.back();
+}
+window.onpopstate = () => {
+  const open = document.querySelectorAll(".sheet.on, #machine.on");
+  if (open.length) { open.forEach(x => layer(x, false)); return; }
+  const v = document.body.dataset.view;
+  if (SUB.includes(v) && !history.state && showView(parentView(v)) === false)
+    history.pushState({sub: true}, "");
+};
+window.onbeforeunload = e => { if (unsavedBags()) e.preventDefault(); };
+
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => showView(b.dataset.tab));
+$("machineBtn").onclick    = () => { sheet("machine", true); loadFrame(); refresh(); };
+$("machineBack").onclick   = () => sheet("machine", false);
+$("backFromSim").onclick   = () => showView(simFrom);
+$("changeBean").onclick    = () => { $("activeSel").value = activeCoffeeId || ""; sheet("beanSheet", true); };
 $("beanClose").onclick     = () => sheet("beanSheet", false);
 $("modalCancel").onclick   = () => sheet("pushSheet", false);
 document.querySelectorAll(".sheet").forEach(s =>
-  s.addEventListener("click", e => { if (e.target === s) s.classList.remove("on"); }));
+  s.addEventListener("click", e => { if (e.target === s) sheet(s.id, false); }));
+
+// ── the ring ────────────────────────────────────────────────────────────
+// A shot drawn clockwise from the top with a small gap. It is thicker where the
+// pressure was higher, 0 to 10 bar. With no readings it is a thin circle.
+function ring(points, size, opts) {
+  const o = opts || {}, small = size < 100;
+  const R = size * (small ? .385 : .35);
+  const wmin = size * (small ? .029 : .022), wmax = size * (small ? .125 : .084);
+  const frac = o.frac == null ? 1 : Math.min(1, Math.max(0, o.frac));
+  const p = (points || []).map(v => Math.min(10, Math.max(0, +v || 0)));
+  const n = small ? 70 : 160, m = p.length;
+  // Read between the points, so a jump from one to the next is a slope, not a corner.
+  const raw = Array.from({length: n + 1}, (_, i) => {
+    if (!m) return 0;
+    const x = Math.min(m - 1, Math.max(0, i / n * m - .5)), k = Math.floor(x);
+    return p[k] + (p[Math.min(m - 1, k + 1)] - p[k]) * (x - k);
+  });
+  const out = [], inn = [], half = Math.max(4, m ? Math.round(n / m) : 4);  // wider while there are few points
+  for (let i = 0; i <= n; i++) {
+    const near = raw.slice(Math.max(0, i - half), i + half + 1);
+    const w = wmin + (wmax - wmin) * near.reduce((a, b) => a + b, 0) / near.length / 10;
+    const a = (8 + 344 * frac * i / n - 90) * Math.PI / 180;
+    out.push([(R + w / 2) * Math.cos(a), (R + w / 2) * Math.sin(a)]);
+    inn.push([(R - w / 2) * Math.cos(a), (R - w / 2) * Math.sin(a)]);
+  }
+  const xy = q => `${q[0].toFixed(1)} ${q[1].toFixed(1)}`;
+  let body = o.track ? `<circle r="${R}" fill="none" stroke="var(--track)" stroke-width="${size * .025}"/>` : "";
+  if (frac > 0.005) {
+    body += `<path d="M${out.concat(inn.slice().reverse()).map(xy).join(" L")}Z" fill="var(--ring)"/>`;
+    for (const i of [0, n]) {
+      const [a, b] = [out[i], inn[i]];
+      body += `<circle cx="${((a[0] + b[0]) / 2).toFixed(1)}" cy="${((a[1] + b[1]) / 2).toFixed(1)}"
+        r="${(Math.hypot(a[0] - b[0], a[1] - b[1]) / 2).toFixed(1)}" fill="var(--ring)"/>`;
+    }
+  }
+  if (o.dots)
+    body += [[62, -138, 7], [98, -118, 5], [126, -88, 7.5], [144, -50, 5.5]].map(([x, y, r]) =>
+      `<circle cx="${x * size / 320}" cy="${y * size / 320}" r="${r * size / 320}" fill="var(--dot)"/>`).join("");
+  return `<svg width="${size}" height="${size}" viewBox="${-size / 2} ${-size / 2} ${size} ${size}"
+    aria-hidden="true">${body}</svg>`;
+}
 
 // ── compare every profile against one bean ──────────────────────────────
 // The curves are what each profile *commands*. Nothing here predicts the shot —
@@ -538,25 +724,28 @@ function simCard(c) {
 
   const t = c.taste || {};
   const isRef = t.isReference;
-  const tasteBlock = isRef
-    ? `<div class="ref">Everything below is described against this one.</div>`
-    : t.summary
-      ? `<div class="tasteline">${esc(t.summary)}</div>` +
-        `<ul>${(t.differences || []).map(d =>
+  const tasteBlock = !isRef && t.summary
+      ? `<ul>${(t.differences || []).map(d =>
             `<li class="tst">${esc(d.text)}<span class="bc"> — ${esc(d.because)}</span></li>`).join("")}` +
         (t.forgiveness ? `<li class="tst">${esc(t.forgiveness)}</li>` : "") + `</ul>`
-      : "";
+    : "";
 
-  return `<div class="simcard${out ? " out" : ""}${isRef ? " isref" : ""}">
-    <div class="hd">
-      <span class="nm" dir="auto">${esc(c.name)}</span>
-      <span class="sc">${out ? "—" : Math.round(c.score)}</span>
-    </div>
+  // One line each until tapped: the difference that matters most.
+  const first = (t.differences || [])[0];
+  const line = out ? `Not an option here: ${c.exclusionReason || ""}`
+    : isRef ? "The others are compared with this one."
+    : first ? cap(first.text) : "Much the same cup.";
+
+  return `<details class="simcard${out ? " out" : ""}${isRef ? " isref" : ""}">
+    <summary>
+      <span class="hd"><span class="nm" dir="auto">${esc(c.name)}</span>
+        <span class="sc">${out ? "—" : Math.round(c.score)}</span></span>
+      <span class="one">${esc(line)}</span>
+    </summary>
     <div class="src">${esc((c.sources || []).join(" · "))}</div>
-    ${out ? `<div class="desc">Not an option here: ${esc(c.exclusionReason || "")}</div>`
-          : `${tasteBlock}${chart}${exits}<div class="desc">${esc(c.summary)}</div>
+    ${out ? "" : `${tasteBlock}${chart}${exits}<div class="desc">${esc(c.summary)}</div>
              <ul>${good}${bad}</ul>${twin}${real}`}
-  </div>`;
+  </details>`;
 }
 
 async function loadSimulation(coffeeId, reference) {
@@ -714,32 +903,150 @@ async function loadSaved() {
   const keep = $("activeSel").value;
   $("activeSel").innerHTML = `<option value="">— none —</option>` + opts;
   $("activeSel").value = keep;
-  $("savedSel").innerHTML = `<option value="">— none —</option>` + opts;
-  $("managePanel").innerHTML = savedCoffees.length
-    ? savedCoffees.map(c => `<div class="row1"><span class="vd" dir="auto">${esc(coffeeLabel(c))}</span>
-        <button class="del" data-id="${esc(c.file || c.id)}" style="color:var(--bad)">✕</button></div>`).join("")
-    : `<div class="muted">Nothing saved yet.</div>`;
-  // Address the record by its file, not its id — the two are allowed to differ.
-  $("managePanel").querySelectorAll(".del").forEach(b => b.onclick = async () => {
-    const j = await (await fetch("/api/coffees/delete", {method:"POST",
-      headers:{"Content-Type":"application/json"}, body: JSON.stringify({id: b.getAttribute("data-id")})})).json();
-    if (j.deleted === false) alert("Couldn't delete that coffee — it's no longer on disk.");
-    savedCoffees = j.coffees || [];
-    loadSaved();
-  });
+  renderCoffees();
 }
-$("savedSel").onchange = () => {
-  const c = savedCoffees.find(x => x.id === $("savedSel").value);
+
+// ── the coffee list ─────────────────────────────────────────────────────
+const cap = t => t ? t[0].toUpperCase() + t.slice(1) : "";
+
+function coffeeRow(c) {
+  return `<button class="row1" data-file="${esc(c.file)}"><span class="txt">
+      <span dir="auto">${esc(c.roaster || "")}</span><b dir="auto">${esc(c.name || c.id)}</b>
+      <span>${esc([cap(c.roastLevel), cap(c.process)].filter(Boolean).join(" · "))}</span></span>
+    <span class="ch" aria-hidden="true">›</span></button>`;
+}
+
+function renderCoffees() {
+  const active = savedCoffees.filter(c => c.id === activeCoffeeId);
+  const rest = savedCoffees.filter(c => !active.includes(c));
+  const group = (title, list) => list.length
+    ? `<h2 class="sec">${title}</h2><div class="card list">${list.map(coffeeRow).join("")}</div>` : "";
+  $("coffeeList").innerHTML = savedCoffees.length
+    ? group("Brewing now", active) + group("All coffees", rest)
+    : `<div class="muted">No coffees yet. Add your first bag below.</div>`;
+  $("coffeeList").querySelectorAll("[data-file]").forEach(b => b.onclick = () =>
+    openCoffee(savedCoffees.find(c => c.file === b.dataset.file)));
+}
+$("addBtn").onclick = () => $("addRows").scrollIntoView({block: "center", behavior: "smooth"});
+
+// ── one coffee ──────────────────────────────────────────────────────────
+let shown = null, asked = 0;    // the coffee on screen; late replies are dropped
+
+const altitudeText = a => !a ? "" : a.min === a.max ? String(a.min) : `${a.min}-${a.max}`;
+
+// A saved record as the form's fields. The roast date goes back as it was given.
+function formFields(c) {
+  return {name: c.name || "", roaster: c.roaster || "", roastLevel: c.roastLevel || "",
+    process: c.process || "", variety: c.variety || "", area: (c.origin && c.origin.region) || "",
+    altitude: altitudeText(c.altitudeMeters), notes: (c.flavorNotes || []).join(", "),
+    robustaPercent: c.robustaPercent || "", isBlend: !!c.isBlend, roastDate: c.bagRoastDate || ""};
+}
+
+const factRows = rows => rows.filter(r => r[1]).map(([k, v]) =>
+  `<div class="kv"><span>${esc(k)}</span><span dir="auto">${esc(v)}</span></div>`).join("");
+
+function openCoffee(c) {
   if (!c) return;
-  $("name").value = c.name || ""; $("roaster").value = c.roaster || "";
-  $("roastLevel").value = c.roastLevel || ""; $("process").value = c.process || "";
-  $("variety").value = c.variety || ""; $("area").value = (c.origin && c.origin.region) || "";
-  const a = c.altitudeMeters;
-  $("altitude").value = a ? (a.min === a.max ? String(a.min) : `${a.min}-${a.max}`) : "";
-  $("notes").value = (c.flavorNotes || []).join(", ");
-  $("robusta").value = c.robustaPercent || ""; $("isBlend").checked = !!c.isBlend;
-  $("roastDate").value = "";   // freshness is per-bag — re-enter it
+  shown = c;
+  $("beanNote").textContent = "";
+  const o = c.origin || {}, d = c.daysSinceRoast;
+  $("beanRoaster").textContent = c.roaster || "";
+  $("beanTitle").textContent = c.name || c.id;
+  $("beanFacts").innerHTML = factRows([
+    ["Roast", cap(c.roastLevel)], ["Process", cap(c.process)],
+    ["Roasted", !(d >= 0) ? "" : d === 0 ? "today" : d === 1 ? "1 day ago" : `${d} days ago`],
+    ["Origin", [o.farm, o.region, o.country].filter(Boolean).join(", ")],
+    ["Variety", c.variety], ["Altitude", c.altitudeMeters ? `${altitudeText(c.altitudeMeters)} m` : ""],
+    ["Notes", (c.flavorNotes || []).join(", ")],
+    ["Blend", c.isBlend ? "yes" : ""], ["Robusta", c.robustaPercent ? `${c.robustaPercent}%` : ""]]);
+  showView("bean");
+  recommendFor(c);
+}
+
+async function recommendFor(c) {
+  const mine = ++asked;
+  lastRec = null; lastSavedId = c.id || c.file;
+  lastCoffeeName = c.name || ""; lastCoffeeRoaster = c.roaster || "";
+  $("result").innerHTML = `<div class="muted">Finding the best profile…</div>`;
+  const post = async (url, body) => {
+    const res = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify(body)});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Something went wrong.");
+    return data;
+  };
+  try {
+    const data = await post("/api/recommend", {coffeeId: c.file});
+    // Only for the curve: without it the card is still complete.
+    const sim = await post("/api/simulate", {coffeeId: c.id || c.file}).catch(() => null);
+    if (mine !== asked) return;
+    lastRec = data.recommendation;
+    const card = sim && sim.cards.find(x => x.name === lastRec.recommendedProfile.name);
+    renderRec(lastRec, card && card.curve);
+  } catch (e) {
+    if (mine === asked) $("result").innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  }
+}
+
+$("beanBack").onclick = () => showView("coffee");
+$("beanDelete").onclick = async () => {
+  if (!shown || !confirm(`Delete ${coffeeLabel(shown)}? Its shots stay in the list.`)) return;
+  const j = await (await fetch("/api/coffees/delete", {method:"POST",
+    headers:{"Content-Type":"application/json"}, body: JSON.stringify({id: shown.file})})).json();
+  if (j.deleted === false) alert("Couldn't delete that coffee — it's no longer on disk.");
+  await loadSaved();
+  showView("coffee");
 };
+
+// ── type it in, or edit ─────────────────────────────────────────────────
+const FORM_IDS = {name:"name", roaster:"roaster", roastLevel:"roastLevel", process:"process",
+  variety:"variety", area:"area", altitude:"altitude", notes:"notes", robustaPercent:"robusta",
+  roastDate:"roastDate"};
+
+function openForm(target, fields) {
+  formFor = target;
+  const edit = target.kind === "edit";
+  for (const [key, id] of Object.entries(FORM_IDS)) $(id).value = fields[key] ?? "";
+  $("isBlend").checked = !!fields.isBlend;
+  $("name").disabled = $("roaster").disabled = edit;
+  $("formTitle").textContent = edit ? "Edit coffee" : target.kind === "bag" ? "Check the bag" : "Type it in";
+  $("formHint").textContent = edit
+    ? "Shots are filed under the name and roaster. To change them, delete and add again." : "";
+  $("formErr").textContent = "";
+  showView("form");
+}
+const formValues = () => ({
+  ...Object.fromEntries(Object.entries(FORM_IDS).map(([key, id]) => [key, $(id).value])),
+  isBlend: $("isBlend").checked});
+
+async function saveCoffee(body) {
+  try {
+    const res = await fetch("/api/coffees/save", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+    const j = await res.json();
+    return res.ok ? j : {error: j.error || "Couldn't save that."};
+  } catch (e) { return {error: "Couldn't reach the app. Nothing was saved."}; }
+}
+
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("formErr").textContent = "";
+  const target = formFor, values = formValues();
+  const j = await saveCoffee(target.kind === "edit"
+    ? {...values, replace: true, id: target.file} : values);
+  if (j.error) { $("formErr").textContent = j.error; return; }
+  await loadSaved();
+  if (target.kind === "bag") {
+    Object.assign(target.bag, {status: "saved", fields: values, existed: j.existed});
+    showView("scan"); renderScan();
+  } else {
+    openCoffee(savedCoffees.find(c => c.file === j.id));
+    if (target.kind === "new" && j.existed) $("beanNote").textContent = "Updated the coffee you already had.";
+  }
+});
+$("addType").onclick = () => openForm({kind: "new"}, {});
+$("beanEdit").onclick = () => openForm({kind: "edit", file: shown.file}, formFields(shown));
+$("formBack").onclick = () => showView(parentView("form"));
 
 async function setActiveCoffee(id, name, profName, profSource) {
   if (!id) return;
@@ -756,25 +1063,7 @@ $("activeSetBtn").onclick = () => {
 };
 
 // ── recommend ───────────────────────────────────────────────────────────
-$("form").addEventListener("submit", async e => {
-  e.preventDefault();
-  $("formErr").textContent = "";
-  if (!$("roastLevel").value) { $("formErr").textContent = "Roast level is required."; return; }
-  const body = {roastLevel:$("roastLevel").value, process:$("process").value, roastDate:$("roastDate").value,
-    name:$("name").value, roaster:$("roaster").value, area:$("area").value,
-    altitude:$("altitude").value, variety:$("variety").value, notes:$("notes").value,
-    robustaPercent:$("robusta").value, isBlend:$("isBlend").checked};
-  const res = await fetch("/api/recommend", {method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify(body)});
-  const data = await res.json();
-  if (!res.ok) { $("formErr").textContent = data.error || "Something went wrong."; return; }
-  lastRec = data.recommendation; lastSavedId = data.savedCoffeeId || null;
-  lastCoffeeName = body.name || ""; lastCoffeeRoaster = body.roaster || "";
-  renderRec(lastRec);
-  loadSaved();
-});
-
-function renderRec(rec) {
+function renderRec(rec, curve) {
   const p = rec.recommendedProfile, chips = [];
   if (rec.suggestedTemperatureC != null) chips.push(`<span class="chip"><b>${rec.suggestedTemperatureC}°C</b></span>`);
   if (rec.suggestedDoseGrams && rec.suggestedYieldGrams)
@@ -787,7 +1076,7 @@ function renderRec(rec) {
   const params = {temperature: rec.suggestedTemperatureC, doseGrams: rec.suggestedDoseGrams,
                   yieldGrams: rec.suggestedYieldGrams};
   $("result").innerHTML = `
-    <div class="panel" style="margin-top:18px">
+    <div class="panel">
       ${g ? `<div class="tabs">
         <button class="tab on" id="tabLib">From your library</button>
         <button class="tab" id="tabGen">Generated for this bean</button>
@@ -796,17 +1085,23 @@ function renderRec(rec) {
         <h2 style="margin:0 0 2px; font-size:19px" dir="auto">${esc(p.name)}</h2>
         <div class="muted">${esc(p.source || "")}</div>
         <div class="chips">${chips.join("")}</div>
+        ${curve && curve.t.length > 1 ? `<div class="chart">${shotChart(curve, {compact: true, commanded: true})}</div>` : ""}
         ${rec.grindDirection ? `<h2 class="sec">Grind</h2><div class="muted">${esc(rec.grindDirection)}</div>` : ""}
         <h2 class="sec">Why</h2><div class="muted" dir="auto">${esc(rec.rationale)}</div>
         ${alts ? `<h2 class="sec">Alternatives</h2>${alts}` : ""}
         <div style="display:flex; gap:8px; margin-top:16px; flex-wrap:wrap">
           <button class="btn primary" id="pushBtn">Push to machine</button>
+          <button class="btn" id="toSim">Compare</button>
           ${lastSavedId ? `<button class="btn" id="brewThisBtn">I'm brewing this</button>` : ""}
         </div>
         <div class="muted" style="margin-top:8px">Nothing is sent until you confirm.</div>
       </div>
       ${g ? genPane(g, chips) : ""}
     </div>`;
+  $("toSim").onclick = () => {
+    simFrom = "bean"; fillSimPicker(); $("simSel").value = lastSavedId;
+    showView("sim"); loadSimulation(lastSavedId, "");
+  };
   const btn = $("pushBtn");
   if (p.name && !/not yet synced/.test(p.name)) btn.onclick = () => openPush(p.name, p.source, params);
   else btn.disabled = true;
@@ -904,7 +1199,8 @@ function checkOverrides() {
     $(was).textContent = changed ? `recommended ${recommendedParams[key]}` : "";
   }
   $("ovrErr").textContent = problems.length ? problems.join(" · ") : "";
-  $("modalConfirm").disabled = problems.length > 0;
+  // Only what the preview on screen described can be confirmed.
+  $("modalConfirm").disabled = problems.length > 0 || previewed !== pushBody();
   return problems.length === 0;
 }
 ["ovrTemp","ovrDose","ovrYield"].forEach(id => {
@@ -918,9 +1214,15 @@ function checkOverrides() {
 // `bean` is who the push is for. Passed in rather than read from the page's
 // recommendation, which may be for another bean.
 let pendingBeanId = null;
+// `previewed` is the request whose reply is on screen; `pushSeq` numbers the
+// requests, so a late reply can't fill a sheet opened since.
+let previewed = null, pushSeq = 0;
+const pushBody = () => JSON.stringify({...pending, ...overrideParams()});
 async function openPush(name, source, params, bean) {
   bean = bean || {id: lastSavedId, name: lastCoffeeName, roaster: lastCoffeeRoaster};
   pendingBeanId = bean.id || null;
+  pushedFromShot = null;
+  previewed = null;
   pending = {name, source, coffeeName: bean.name, coffeeRoaster: bean.roaster, ...(params||{})};
   recommendedParams = {...(params || {})};
   $("ovrTemp").value = params && params.temperature != null ? params.temperature : "";
@@ -930,7 +1232,8 @@ async function openPush(name, source, params, bean) {
   $("ovrRemember").parentElement.style.display = pendingBeanId ? "" : "none";
   $("ovrErr").textContent = "";
   checkOverrides();
-  $("modalResult").innerHTML = ""; $("modalConfirm").disabled = false;
+  $("modalResult").innerHTML = "";
+  for (const id of ["modalWillDo", "modalChanges", "modalBounds", "modalProfile"]) $(id).textContent = "";
   sheet("pushSheet", true);
   await refreshPushPreview();
 }
@@ -938,36 +1241,51 @@ async function openPush(name, source, params, bean) {
 // The dry run. Re-run whenever a number changes, so what's displayed is always
 // what would actually be sent.
 async function refreshPushPreview() {
-  const res = await fetch("/api/apply", {method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({...pending, ...overrideParams(), confirm:false})});
-  const d = await res.json();
-  if (!res.ok) {
+  const mine = ++pushSeq, sent = pushBody();
+  previewed = null; $("modalConfirm").disabled = true;
+  let res, d;
+  try {
+    res = await fetch("/api/apply", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({...JSON.parse(sent), confirm:false})});
+    d = await res.json();
+  } catch (e) { d = {error: "Couldn't load the preview. Nothing was sent."}; }
+  if (mine !== pushSeq) return;
+  if (!res || !res.ok || d.error) {
     $("modalWillDo").textContent = d.error || "Could not load that profile.";
-    $("modalProfile").textContent = ""; $("modalBounds").textContent = ""; $("modalConfirm").disabled = true;
+    $("modalProfile").textContent = ""; $("modalChanges").textContent = ""; $("modalBounds").textContent = "";
   } else {
-    $("modalWillDo").textContent = d.willDo;
-    $("modalBounds").className = d.boundsOk ? "" : "err";
+    $("modalWillDo").textContent = d.action;
+    $("modalChanges").innerHTML = d.changes.map(c => `<li>${esc(c)}</li>`).join("");
+    $("modalBounds").className = `banner${d.boundsOk ? "" : " bad"}`;
     $("modalBounds").textContent = d.bounds;
     $("modalProfile").textContent = JSON.stringify(d.profile, null, 2);
-    if (!d.boundsOk || d.canPush === false) $("modalConfirm").disabled = true;
+    if (d.boundsOk && d.canPush !== false) previewed = sent;
   }
+  checkOverrides();
 }
 $("modalConfirm").onclick = async () => {
   if (!checkOverrides()) return;
-  $("modalConfirm").disabled = true;
+  const sent = previewed, mine = pushSeq, shot = pushedFromShot;
+  if (!sent || sent !== pushBody()) return;
+  previewed = null; $("modalConfirm").disabled = true;
   const remember = $("ovrRemember").checked ? pendingBeanId : null;
-  const res = await fetch("/api/apply", {method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({...pending, ...overrideParams(), rememberFor: remember, confirm:true})});
-  const d = await res.json();
-  $("modalResult").innerHTML = `<pre class="${res.ok ? "" : "err"}" style="white-space:pre-wrap"
-    dir="auto">${esc(d.message || d.error || "")}</pre>`;
+  let res, d;
+  try {
+    res = await fetch("/api/apply", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({...JSON.parse(sent), rememberFor: remember, confirm:true})});
+    d = await res.json();
+  } catch (e) { d = {error: "No answer from the app. Check the machine's profiles before trying again."}; }
+  const ok = res && res.ok, said = d.message || d.error || "";
+  // Another push may be on the sheet by now: say it without filling that one.
+  if (mine !== pushSeq) alert(said);
+  else $("modalResult").innerHTML = `<pre class="${ok ? "" : "err"}" style="white-space:pre-wrap"
+    dir="auto">${esc(said)}</pre>`;
   // Pushing the change is deciding. File the shot it came from.
-  if (res.ok && pushedFromShot) { markHandled(pushedFromShot); pushedFromShot = null; }
+  if (ok && shot) markHandled(shot);
   refresh();
   loadMachineProfiles();   // the machine's profile list just changed
 };
 
-// ── scan a bag ──────────────────────────────────────────────────────────
 function scaleAndEncode(file) {
   return new Promise((resolve, reject) => {
     const rd = new FileReader();
@@ -987,27 +1305,145 @@ function scaleAndEncode(file) {
     rd.readAsDataURL(file);
   });
 }
-$("scanBtn").onclick = () => $("scanFile").click();
-$("scanFile").onchange = async () => {
-  const f = $("scanFile").files[0];
-  if (!f) return;
-  $("scanStatus").textContent = "Reading the bag…";
-  try {
-    const b64 = await scaleAndEncode(f);
-    const res = await fetch("/api/extract", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({imageBase64:b64, mediaType:"image/jpeg"})});
-    const data = await res.json();
-    if (!res.ok) { $("scanStatus").innerHTML = `<span class="err">${esc(data.error || "Couldn't read that.")}</span>`; return; }
-    let n = 0;
-    ["name","roaster","area","altitude","variety","process","roastLevel","roastDate","notes"].forEach(k => {
-      const v = (data.fields || {})[k], el = $(k);
-      if (v == null || v === "" || !el) return;
-      el.value = v; el.classList.remove("filled"); void el.offsetWidth; el.classList.add("filled"); n++;
-    });
-    $("scanStatus").textContent = n ? `Filled ${n} field(s) — check them before recommending.` : "Couldn't read that.";
-  } catch (e) { $("scanStatus").innerHTML = `<span class="err">Couldn't read that.</span>`; }
-  finally { $("scanFile").value = ""; }
-};
+// Photos are read one at a time (the free key is rate limited), never stored,
+// and nothing is saved until a card's Save is tapped.
+let canScan = false, pumping = false, readingSince = 0;
+const NO_KEY = "To read bags from photos, make a free Gemini key at aistudio.google.com, set it as " +
+  "GEMINI_API_KEY where this app runs, and restart it. Typing a coffee in works without one.";
+
+async function loadCanScan() {
+  try { canScan = !!(await (await fetch("/api/prefs")).json()).canScan; } catch (e) { return; }
+  $("scanHelp").textContent = canScan ? "" : NO_KEY;
+}
+for (const [button, input] of [["addOne", "scanOne"], ["addMany", "scanMany"]]) {
+  $(button).onclick = () => {
+    if (canScan) $(input).click();
+    else { $("scanHelp").textContent = NO_KEY; $("scanHelp").scrollIntoView({block: "center"}); }
+  };
+  $(input).onchange = () => {
+    const files = [...$(input).files];
+    $(input).value = "";
+    if (!files.length) return;
+    bags = files.map(file => ({file, status: "waiting", fields: {}}));
+    $("bags").innerHTML = "";
+    showView("scan"); renderScan(); pump();
+  };
+}
+
+async function readBag(bag) {
+  let b64;
+  try { b64 = await scaleAndEncode(bag.file); }
+  catch (e) { throw new Error("Couldn't open that photo."); }
+  const res = await fetch("/api/extract", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({imageBase64: b64, mediaType: "image/jpeg"})});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Couldn't read that.");
+  if (!Object.values(data.fields || {}).some(Boolean)) throw new Error("Couldn't read anything on that bag.");
+  return data.fields;
+}
+
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  const creep = setInterval(drawScanRing, 500);
+  let bag;
+  while ((bag = bags.find(b => b.status === "waiting"))) {
+    bag.status = "reading"; readingSince = performance.now(); renderScan();
+    try { bag.fields = await readBag(bag); bag.status = "done"; }
+    catch (e) { bag.status = "failed"; bag.error = e.message; }
+  }
+  clearInterval(creep);
+  pumping = false;
+  renderScan();
+}
+
+// Filled by the bags finished, creeping on while one is being read.
+function drawScanRing() {
+  const left = bags.filter(b => b.status === "waiting" || b.status === "reading").length;
+  if (!left) { $("scanRing").innerHTML = ""; return; }
+  const part = .9 * (1 - Math.exp(-(performance.now() - readingSince) / 5000));
+  $("scanRing").innerHTML = ring([7], 210, {frac: (bags.length - left + part) / bags.length, track: true}) +
+    `<div class="mid"><b>Reading<br>the bag</b></div>`;
+}
+
+const sameBag = f => `${String(f.name || "").trim().toLowerCase()}|${String(f.roaster || "").trim().toLowerCase()}`;
+const ROASTS = ["light", "medium-light", "medium", "medium-dark", "dark"];
+
+function bagCard(bag, i) {
+  const f = bag.fields, n = `Bag ${i + 1}`;
+  if (bag.status === "waiting" || bag.status === "reading")
+    return `<div class="card muted">${n}: ${bag.status === "reading" ? "being read" : "waiting"}</div>`;
+  if (bag.status === "failed")
+    return `<div class="card"><div class="lab">${n}</div><div class="err" role="alert">${esc(bag.error)}</div>
+      <div class="actrow"><button class="btn primary" data-act="retry">Try again</button>
+        <button class="btn" data-act="edit">Type it in</button>
+        <button class="btn" data-act="drop">Remove</button></div></div>`;
+  if (bag.status === "saved")
+    return `<div class="card"><div class="lab">${bag.existed ? "Updated the saved coffee" : "Saved"}</div>
+      <b dir="auto">${esc(f.name)}</b></div>`;
+  const twin = f.name && bags.some(o => o !== bag && o.fields.name && sameBag(o.fields) === sameBag(f));
+  const old = f.name && savedCoffees.some(c => sameBag(c) === sameBag(f));
+  const note = twin ? "Another bag here has the same name and roaster, so saving this one updates that coffee."
+    : old ? "Already in your coffees. Saving updates it." : "";
+  const ask = [];
+  if (bag.ask.name) ask.push(`<label class="kv"><span>Name</span>
+      <input data-key="name" dir="auto" autocomplete="off" placeholder="Not on the bag" value="${esc(f.name || "")}"></label>`);
+  if (bag.ask.roastLevel) ask.push(`<label class="kv"><span>Roast level</span>
+      <select data-key="roastLevel"><option value="">Not on the bag. Choose</option>${ROASTS.map(r =>
+        `<option${r === f.roastLevel ? " selected" : ""}>${r}</option>`).join("")}</select></label>`);
+  return `<div class="lab" dir="auto">${esc(f.roaster || "")}</div>
+    <h2 dir="auto">${esc(f.name || "Name not on the bag")}</h2>
+    <div class="card list">${factRows([["Origin", f.area], ["Process", cap(f.process)],
+      ["Variety", f.variety], ["Altitude", f.altitude ? `${f.altitude} m` : ""], ["Notes", f.notes],
+      ["Roast date", f.roastDate], ["Roast level", bag.ask.roastLevel ? "" : cap(f.roastLevel)]])}${ask.join("")}</div>
+    ${note ? `<div class="note">${note}</div>` : ""}
+    <div class="err" role="alert">${esc(bag.error || "")}</div>
+    <div class="two"><button class="btn primary" data-act="save">Save coffee</button>
+      <button class="btn" data-act="edit">Edit</button></div>`;
+}
+
+// One element per bag, and a card being typed in is left alone.
+function renderScan() {
+  const box = $("bags");
+  while (box.children.length > bags.length) box.lastChild.remove();
+  bags.forEach((bag, i) => {
+    // What the bag didn't say is asked for on its card.
+    if (bag.status === "done" && !bag.ask)
+      bag.ask = {name: !bag.fields.name, roastLevel: !bag.fields.roastLevel};
+    const el = box.children[i] || box.appendChild(document.createElement("div"));
+    el.className = "bag";
+    if (el.contains(document.activeElement) && el.querySelector("input, select") && bag.status === "done") return;
+    el.innerHTML = bagCard(bag, i);
+    el.querySelectorAll("[data-key]").forEach(x => x.oninput = () => { bag.fields[x.dataset.key] = x.value; });
+    el.querySelectorAll("[data-act]").forEach(x => x.onclick = () => bagAct(bag, x.dataset.act));
+  });
+  const reading = bags.findIndex(b => b.status === "reading");
+  const many = bags.length === 1 ? "1 bag" : `${bags.length} bags`;
+  $("scanCount").textContent = reading < 0 ? many : `${reading + 1} of ${many}`;
+  $("scanCancel").textContent = unsavedBags() ? "Cancel" : "Done";
+  drawScanRing();
+}
+
+async function bagAct(bag, act) {
+  if (document.activeElement) document.activeElement.blur();
+  if (act === "retry") { bag.status = "waiting"; delete bag.ask; renderScan(); pump(); }
+  else if (act === "drop") {
+    bags.splice(bags.indexOf(bag), 1);
+    if (!bags.length) showView("coffee"); else { $("bags").innerHTML = ""; renderScan(); }
+  }
+  else if (act === "edit") openForm({kind: "bag", bag}, bag.fields);
+  else if (act === "save") {
+    const missing = [!String(bag.fields.name || "").trim() && "name",
+                     !bag.fields.roastLevel && "roast level"].filter(Boolean);
+    if (missing.length) { bag.error = `Still needed: ${missing.join(" and ")}.`; renderScan(); return; }
+    bag.error = "";
+    const j = await saveCoffee(bag.fields);
+    if (j.error) bag.error = j.error;
+    else { Object.assign(bag, {status: "saved", existed: j.existed}); await loadSaved(); }
+    renderScan();
+  }
+}
+$("scanCancel").onclick = () => showView("coffee");
 
 // ── the shot screen ─────────────────────────────────────────────────────
 const FLAGS = {truncated:"cut short", switchLeftOn:"brew switch left on",
@@ -1028,32 +1464,49 @@ const fmtTs = ts => String(ts || "").slice(0, 16).replace("T", " ");
 // card, which is harmless.
 let handled = new Set();
 try { handled = new Set(JSON.parse(localStorage.getItem("gpa-handled") || "[]")); } catch (e) {}
+// The button just tapped still has focus, which would hold the redraw back.
+function redrawNow() {
+  if (document.activeElement) document.activeElement.blur();
+  shotSig = null;
+  renderShots(lastShots);
+}
 function markHandled(ts) {
   if (!ts) return;
   handled.add(ts);
   try { localStorage.setItem("gpa-handled", JSON.stringify([...handled].slice(-60))); } catch (e) {}
-  shotSig = null;
-  renderShots(lastShots);
+  redrawNow();
 }
 function unmarkHandled(ts) {
   handled.delete(ts);
   try { localStorage.setItem("gpa-handled", JSON.stringify([...handled])); } catch (e) {}
-  shotSig = null;
-  renderShots(lastShots);
+  redrawNow();
 }
 const fmtClock = ts => String(ts || "").slice(11, 16);
 // What the cup weighed: what you typed, else what the machine measured, else
 // nothing — never a 0 that only means "no reading".
 const shotYield = s => {
   const g = (s && (s.yieldGrams || s.finalWeightGrams)) || null;
-  return g ? g.toFixed(1) : "—";
+  return g ? g.toFixed(0) : "—";
 };
 
-function setHero(a, b, c, live, note, unit1) {
-  $("h1").textContent = a; $("h2").textContent = b; $("h3").textContent = c;
-  $("u1").textContent = unit1 || "seconds";
-  $("hero").classList.toggle("live", !!live);
-  $("heroNote").textContent = note || "";
+// The running shot, as seen by this page: {at: seconds so far, p: pressure by
+// second}. The ring fills toward 60 s.
+let live = null, capturing = false;
+function renderLive(d, st) {
+  const at = d.shotElapsedSeconds || 0;
+  if (!live || at < live.at) { live = {at, p: []}; shotSig = null; }   // a new shot
+  live.at = at;
+  if (st.pressure != null) live.p[Math.floor(at)] = st.pressure;
+  let last = 0;
+  const points = Array.from({length: Math.floor(at) + 1}, (_, i) => last = live.p[i] ?? last);
+  $("hero").innerHTML = ring(points, 320, {frac: at / 60, track: true}) +
+    `<div class="mid"><span>Shot time</span><b class="big num">${at.toFixed(0)}<small> s</small></b>
+      <span class="pn" dir="auto">${esc(d.shotProfileName || "")}</span></div>`;
+  $("livePressure").textContent = st.pressure != null ? st.pressure.toFixed(1) : "—";
+  // A flat 0.0 is this machine's "no scale reading", not a weight.
+  $("liveGrams").textContent = st.weight ? st.weight.toFixed(1) : "—";
+  $("liveTemp").textContent = st.temperature != null ? `${st.temperature.toFixed(1)}°` : "—";
+  $("liveCoffee").textContent = $("beanName").textContent;
 }
 
 async function refresh() {
@@ -1079,7 +1532,7 @@ async function refresh() {
   const ready = st.temperature != null && st.targetTemperature &&
                 st.temperature >= st.targetTemperature - 1.5;
   dot.className = "dot " + (d.capturing ? "hot" : d.online ? (ready ? "on" : "hot") : "off");
-  $("temp").textContent = st.temperature != null ? `${st.temperature.toFixed(1)}°` : "—";
+  $("temp").textContent = d.online && st.temperature != null ? `${st.temperature.toFixed(1)}°` : "—";
   $("statusLbl").textContent = !d.online ? "machine offline"
     : d.capturing ? "pulling a shot"
     : ready ? "ready" : (st.targetTemperature ? `heating to ${st.targetTemperature.toFixed(0)}°` : "on");
@@ -1092,9 +1545,15 @@ async function refresh() {
     if (pw.on && pw.idleOffInSeconds != null)
       $("statusLbl").textContent += ` · off in ${Math.ceil(pw.idleOffInSeconds/60)}m`;
   } else { pb.style.display = "none"; }
+  // The Machine tab shows the same strip.
+  const mp = $("mPower");
+  mp.style.display = pb.style.display; mp.textContent = pb.textContent; mp.disabled = pb.disabled;
+  $("mDot").className = dot.className;
+  $("mTemp").textContent = $("temp").textContent;
+  $("mStatus").textContent = $("statusLbl").textContent;
   $("plugInfo").textContent = pw.configured
     ? `${pw.name || "plug"} — ${pw.on ? "on" : "off"}, auto-off after ${Math.round((pw.idleTimeoutSeconds||0)/60)} min`
-    : "Not set up. Run: recommend power setup";
+    : "Smart plug not set up. Run: recommend power setup";
 
   // warnings
   $("warnBox").innerHTML = (d.warnings || []).map(w =>
@@ -1102,69 +1561,102 @@ async function refresh() {
 
   // active coffee
   const ac = d.activeCoffee;
-  activeCoffeeId = (ac && ac.coffeeId) || null;
+  const brewing = (ac && ac.coffeeId) || null;
+  if (brewing !== activeCoffeeId) { activeCoffeeId = brewing; renderCoffees(); }
   $("beanName").textContent = ac && ac.coffeeId ? (ac.coffeeName || ac.coffeeId) : "No coffee selected";
-  $("beanProfile").textContent = ac && ac.profileName ? `· ${ac.profileName}` : "";
+  $("beanProfile").textContent = ac && ac.profileName ? ac.profileName : "";
   $("beanName").style.color = ac && ac.coffeeId ? "" : "var(--warn)";
 
   // hero + shots
   const shots = d.recentShots || [];
   days = d.days || [];
   latestShot = shots[0] || null;
-  if (d.capturing) {
-    setHero(d.shotElapsedSeconds != null ? d.shotElapsedSeconds.toFixed(0) : "—",
-            st.pressure != null ? st.pressure.toFixed(1) : "—",
-            // A flat 0.0 is this machine's "no scale reading", not a weight.
-            st.weight ? st.weight.toFixed(1) : "—", true,
-            d.shotProfileName || "");
-  } else if (latestShot) {
-    setHero(latestShot.durationSeconds != null ? latestShot.durationSeconds.toFixed(0) : "—",
-            latestShot.peakPressureBar != null ? latestShot.peakPressureBar.toFixed(1) : "—",
-            shotYield(latestShot), false,
-            "last shot · " + (latestShot.profileName || ""));
-  } else {
-    setHero("—", "—", "—", false, "no shots yet");
-  }
+  capturing = !!d.capturing;
+  document.body.classList.toggle("live", capturing);
+  if (capturing) renderLive(d, st);
+  else if (live) { live = null; shotSig = null; }   // put the last shot's ring back
   renderShots(shots);
 }
 
 // The 2s poll must not yank the rating controls out from under you: re-render
 // only when the data actually changed, and never while a field inside has focus.
-let shotSig = null;
 let activeCoffeeId = null;   // what the server says is being brewed
-let lastShots = [];
 function renderShots(shots) {
+  // Once older pages are loaded, a shot that drops out of the newest ten stays listed.
+  if (older.length || noOlder) {
+    const now = new Set(shots.map(s => s.timestamp));
+    older = lastShots.concat(older).filter(s => !now.has(s.timestamp))
+      .filter((s, i, a) => a.findIndex(o => o.timestamp === s.timestamp) === i);
+  }
   lastShots = shots;
-  const sig = JSON.stringify([[...handled].length, days, shots.map(s =>
+  const all = shots.concat(older);
+  // The server sends ten; fewer means there is nothing older to ask for.
+  $("olderBtn").style.display = !noOlder && (shots.length >= 10 || older.length) ? "" : "none";
+  const sig = JSON.stringify([[...handled].length, days, savedCoffees.map(c => c.id), all.map(s =>
     [s.timestamp, s.rating, s.notes, s.grindSetting, s.yieldGrams, s.profileName,
      s.grindSource, s.verdict, s.comparedTo, s.previous, s.coffeeId, handled.has(s.timestamp), s.diagnosis && s.diagnosis.headline])]);
   const typing = document.activeElement &&
     (document.activeElement.closest("#shotList") || document.activeElement.closest("#lastShot"));
   if (sig === shotSig || typing) return;
   shotSig = sig;
-  // The newest shot leads, unless you've filed it — then everything is a line.
-  const lead = (shots[0] && !handled.has(shots[0].timestamp)) ? shots[0] : null;
-  renderLastShot(lead);
-  renderShotList(lead ? shots.slice(1) : shots);
+  renderLastShot(shots[0]);
+  renderShotList(all);
 }
 
-// The most recent shot gets the rating controls up front — that's the loop.
+// ── older shots, a page at a time ───────────────────────────────────────
+// The "+" in a timestamp has to be encoded, or it arrives as a space.
+const shotPage = async before =>
+  (await fetch("/api/shots?before=" + encodeURIComponent(before))).json();
+
+// Pages until there are `want` older shots than the newest ten, or no more.
+async function loadOlder(want) {
+  let got = [], before = lastShots[lastShots.length - 1].timestamp, more = true;
+  while (more && got.length < want) {
+    const d = await shotPage(before);
+    if (d.error) throw new Error(d.error);
+    got = got.concat(d.shots);
+    more = d.more && d.shots.length > 0;
+    if (more) before = got[got.length - 1].timestamp;
+  }
+  older = got;
+  noOlder = !more;
+}
+
+$("olderBtn").onclick = async () => {
+  const b = $("olderBtn");
+  b.disabled = true;
+  try { await loadOlder(older.length + 1); shotSig = null; renderShots(lastShots); }
+  catch (e) { alert("Couldn't load older shots."); }
+  b.disabled = false;
+};
+
+// Today: the last shot's ring, then the controls — that's the loop.
 function renderLastShot(s) {
   const box = $("lastShot");
+  if (!capturing) {
+    $("todayTitle").textContent = !s || String(s.timestamp).slice(0, 10) === days[0] ? "Today's shot" : "Last shot";
+    $("hero").innerHTML = ring(s && s.ring, 320, {dots: !!s}) + `<div class="mid">` + (s
+      ? `<b class="big num">${s.durationSeconds != null ? s.durationSeconds.toFixed(0) : "—"}<small> s</small></b>
+         <span class="pn">${shotYield(s)} g out · <bdi>${esc(s.profileName || "")}</bdi></span>`
+      : `<b class="big">—</b><span>no shots yet</span>`) + `</div>`;
+    $("heroNote").textContent = s ? `${beanOf(s)} · ${fmtWhen(s.timestamp)}` : "";
+  }
   if (!s) { box.innerHTML = ""; return; }
-  box.innerHTML = `<div class="panel" style="margin-top:18px">
-      <div class="muted" style="margin-bottom:10px">
-        ${esc(fmtTs(s.timestamp))} · ${esc(s.coffeeName || s.coffeeId || "")}
-      </div>
-      ${flagLine(s)}
-      ${rateBlock(s)}
-      ${endedLine(s)}
-      ${verdictBlock(s, true)}
-      <div class="chart" id="chart-${esc(s.timestamp)}"></div>
-    </div>`;
+  if (handled.has(s.timestamp)) {
+    box.innerHTML = `<div class="card filed"><span class="muted">You've dealt with this one.</span>
+      <button class="btn reopenShot" data-ts="${esc(s.timestamp)}">Reopen this one</button></div>`;
+    wireShot(box, s);
+    return;
+  }
+  box.innerHTML = `${flagLine(s)}
+    ${rateBlock(s, true)}
+    ${endedLine(s)}
+    <div class="chart" id="chart-${esc(s.timestamp)}"></div>`;
   wireShot(box, s);
   showLeadChart(s.timestamp);
 }
+
+const beanOf = s => s.coffeeName || (savedCoffees.find(c => c.id === s.coffeeId) || {}).name || (s.coffeeId === "_unassigned" ? "" : s.coffeeId) || "not filed";
 
 const flagLine = s => (s.anomalies || []).length
   ? `<div class="flags">⚠ ${esc((s.anomalies).map(a => FLAGS[a] || a).join(" · "))}</div>` : "";
@@ -1188,7 +1680,7 @@ let days = [];
 
 function fmtWhen(ts) {
   const d = String(ts || "").slice(0, 10);
-  return `${d === days[0] ? "today" : d === days[1] ? "yesterday" : d} ${fmtClock(ts)}`;
+  return `${d === days[0] ? "today" : d === days[1] ? "yesterday" : dayName(ts)} ${fmtClock(ts)}`;
 }
 
 function comparedLine(p) {
@@ -1200,9 +1692,19 @@ function comparedLine(p) {
 
 function verdictRow(s) {
   const ts = esc(s.timestamp || "");
-  if (!s.coffeeId || s.coffeeId === "_unassigned")
-    return `<div class="muted" style="margin-bottom:10px">Assign this shot to a coffee to compare it.</div>
-      <button class="btn assignBtn" data-ts="${ts}" style="margin-bottom:10px">Assign to the active coffee</button>`;
+  if (!s.coffeeId || s.coffeeId === "_unassigned") {
+    if (!savedCoffees.length)
+      return `<div class="muted" style="margin-bottom:10px">Save a coffee first, then file this shot under it.</div>`;
+    const pick = draft(s.timestamp).coffee ?? "";
+    return `<div class="muted">Which coffee was this? File it to compare it.</div>
+      <div class="rrow" style="margin:8px 0 10px">
+        <select class="fileas" data-ts="${ts}" aria-label="Coffee this shot was made with" dir="auto">
+          <option value="">— pick a coffee —</option>${savedCoffees.map(c =>
+            `<option value="${esc(c.id)}"${c.id === pick ? " selected" : ""}>${esc(coffeeLabel(c))}</option>`).join("")}
+        </select>
+        <button class="btn assignBtn" data-ts="${ts}">File it</button>
+      </div>`;
+  }
   const p = s.previous;
   if (!p) return `<div class="muted" style="margin-bottom:10px">No recent shot of this coffee to compare with. Next time I'll ask how it compares.</div>`;
   return `<div style="margin-bottom:8px">How was it next to ${esc(comparedLine(p))}?</div>
@@ -1248,32 +1750,48 @@ function grindFields(scope, s) {
           grindSource: draft(s.timestamp).grind === undefined ? "carried" : "typed"};
 }
 
-function rateBlock(s) {
+// The answers asked for up front, then the advice, then everything else.
+function rateBlock(s, lead) {
   const ts = esc(s.timestamp || ""), d = draft(s.timestamp);
   const rating = d.rating ?? s.rating;
-  const open = moreOpen.get(s.timestamp) ?? !!(s.rating || s.notes);
-  return `${verdictRow(s)}
-    ${grindRow(s)}
-    <details class="more" data-ts="${ts}"${open ? " open" : ""}>
+  const open = moreOpen.get(s.timestamp) ?? !!s.rating;
+  return `<div class="card">${verdictRow(s)}
+    ${grindRow(s)}</div>
+    <div class="card">${verdictBlock(s, lead)}${tasteRow(s)}</div>
+    <details class="more card" data-ts="${ts}"${open ? " open" : ""}>
       <summary>More</summary>
       <div class="muted" style="margin-bottom:7px">How was it?</div>
       <div class="stars">${[1,2,3,4,5].map(n =>
-        `<button class="star${rating === n ? " on" : ""}" data-ts="${ts}" data-rate="${n}">${n}</button>`).join("")}</div>
+        `<button class="star${rating === n ? " on" : ""}" data-ts="${ts}" data-rate="${n}" aria-pressed="${rating === n}">${n}</button>`).join("")}</div>
       <div class="rrow">
-        <input class="notes" data-ts="${ts}" dir="auto" placeholder="sour? bitter? thin?" value="${esc(d.notes ?? s.notes ?? "")}">
-        <input class="yield num" data-ts="${ts}" dir="ltr" inputmode="decimal"
+        <input class="yield num" aria-label="Yield in grams" data-ts="${ts}" dir="ltr" inputmode="decimal"
                placeholder="${s.finalWeightGrams ? "yield g" : "yield g — type it"}"
                value="${esc(d.yield ?? s.yieldGrams ?? "")}">
       </div>
       <div class="profrow">
         <span class="lbl">on profile</span>
-        <select class="prof" data-ts="${ts}" dir="auto">${profileOptions(d.prof ?? s.profileName)}</select>
+        <select class="prof" aria-label="Profile it ran on" data-ts="${ts}" dir="auto">${profileOptions(d.prof ?? s.profileName)}</select>
       </div>
       <div class="rrow">
         <button class="btn primary rsave" data-ts="${ts}">Save &amp; update</button>
       </div>
     </details>
     <div class="rrow"><button class="btn rchart" data-ts="${ts}">curve</button></div>`;
+}
+
+// The note box is in sight when the advice asks how it tasted.
+const tasteOpen = new Map();
+function tasteRow(s) {
+  const ts = esc(s.timestamp || ""), notes = draft(s.timestamp).notes ?? s.notes ?? "";
+  const asked = /tasting note/i.test((s.diagnosis && s.diagnosis.headline) || "");
+  const open = tasteOpen.get(s.timestamp) ?? (asked || !!notes);
+  return `<details class="taste" data-ts="${ts}"${open ? " open" : ""}>
+    <summary><span>Taste</span><em>${notes ? "Your note" : "Add a note"}</em></summary>
+    <div class="rrow">
+      <input class="notes" aria-label="Taste note" data-ts="${ts}" dir="auto" placeholder="sour? bitter? thin?" value="${esc(notes)}">
+      <button class="btn primary rsave" data-ts="${ts}">Save note</button>
+    </div>
+  </details>`;
 }
 
 // Filled by loadProfiles(); until then the select still offers the shot's own
@@ -1314,6 +1832,7 @@ function verdictBlock(s, lead) {
   const done = lead ? `<button class="btn doneShot" data-ts="${esc(s.timestamp)}">${
       sug ? "Not this time" : "Got it"}</button>` : "";
   return `<div class="verdict">
+      <div class="lab">${lead ? "Next shot" : "Advice"}</div>
       <h3>${esc(d.headline)}</h3><ul>${ev}</ul>
       ${d.secondary ? `<div class="then">Then, if that isn't enough: ${esc(d.secondary)}</div>` : ""}
       <div class="conf" style="margin-top:8px">${esc(d.confidence || "")} confidence</div>
@@ -1328,53 +1847,64 @@ function fixLabel(sug) {
   return "Push the change";
 }
 
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+function dayName(ts) {
+  const d = String(ts || "").slice(0, 10);
+  if (d === days[0]) return "Today";
+  if (d === days[1]) return "Yesterday";
+  const [y, m, n] = d.split("-");
+  if (!MONTHS[m - 1]) return "Undated";
+  return `${+n} ${MONTHS[m - 1]}${y === String(days[0]).slice(0, 4) ? "" : " " + y}`;
+}
+
 function renderShotList(arr) {
   const el = $("shotList");
-  if (!arr.length) { el.innerHTML = `<div class="muted">Nothing earlier.</div>`; return; }
-  el.innerHTML = arr.map(s => {
-    const ts = esc(s.timestamp || "");
-    const time = fmtClock(s.timestamp);
+  if (!arr.length) { el.innerHTML = `<div class="muted">No shots recorded yet.</div>`; return; }
+  let html = "", day = null;
+  for (const s of arr) {
+    const ts = esc(s.timestamp || ""), name = dayName(s.timestamp);
     const y = (s.yieldGrams || s.finalWeightGrams) || null;
-    const nums = `${y ? y.toFixed(0) + "g" : "—"} / ${
-                   s.durationSeconds != null ? s.durationSeconds.toFixed(0) + "s" : "—"}`;
-    const brief = (s.diagnosis && s.diagnosis.headline) ? s.diagnosis.headline
-                : (s.anomalies||[]).length ? "⚠ " + (s.anomalies).map(a => FLAGS[a]||a).join(" · ")
-                : (s.profileName || "");
-    return `<button class="row1" data-open="${ts}" aria-expanded="false">
-        <span class="t num">${esc(time)}</span>
-        <span class="n num">${esc(nums)}</span>
-        <span class="st">${esc(s.rating ? stars(s.rating) : "")}</span>
-        <span class="vd" dir="auto">${esc(brief)}</span>
-        <span class="ch">›</span>
+    const secs = s.durationSeconds != null ? s.durationSeconds.toFixed(0) + " s" : "— s";
+    const nums = y ? `${y.toFixed(0)} g in ${secs}` : `${secs}, no weight`;
+    const sub = [fmtClock(s.timestamp), s.profileName,
+                 !s.coffeeId || s.coffeeId === "_unassigned" ? "not filed" : "",
+                 (s.anomalies || []).length ? "⚠" : ""].filter(Boolean).join(" · ");
+    if (name !== day) {
+      html += `${day === null ? "" : "</div>"}<h2 class="sec">${esc(name)}</h2><div class="card list">`;
+      day = name;
+    }
+    html += `<button class="row1" data-open="${ts}" aria-expanded="false">
+        ${ring(s.ring, 52)}
+        <span class="txt"><b class="num">${esc(nums)}</b><span dir="auto">${esc(sub)}</span></span>
+        <span class="ch" aria-hidden="true">›</span>
       </button>
       <div class="detail" id="d-${ts}" hidden>
         ${flagLine(s)}
-        <div class="muted" style="margin-bottom:8px" dir="auto">${esc(s.coffeeName || s.coffeeId || "")} · ${esc(s.profileName || "")}</div>
-        ${rateBlock(s)}
-        ${verdictBlock(s, false)}
-        ${handled.has(s.timestamp) && arr[0] === s
-          ? `<button class="btn reopenShot" data-ts="${ts}" style="margin-bottom:10px">Reopen this one</button>` : ""}
+        <div class="muted" style="margin-bottom:8px" dir="auto">${esc(beanOf(s))} · ${esc(s.profileName || "")}</div>
+        ${rateBlock(s, false)}
+        ${endedLine(s)}
         <div class="chart" id="chart-${ts}"></div>
       </div>`;
-  }).join("");
+  }
+  el.innerHTML = html + "</div>";
   el.querySelectorAll(".row1[data-open]").forEach(r => r.onclick = () => {
-    const ts = r.getAttribute("data-open"), det = $("d-" + ts);
+    const ts = r.getAttribute("data-open"), det = el.querySelector(`[id="d-${ts}"]`);
     const open = !det.hidden;
     det.hidden = open; r.setAttribute("aria-expanded", String(!open));
     expanded = open ? null : ts;
   });
   arr.forEach(s => wireShot(el, s));
-  if (expanded && $("d-" + expanded)) {
-    $("d-" + expanded).hidden = false;
-    const r = el.querySelector(`.row1[data-open="${expanded}"]`);
-    if (r) r.setAttribute("aria-expanded", "true");
+  const det = expanded && el.querySelector(`[id="d-${expanded}"]`);
+  if (det) {
+    det.hidden = false;
+    el.querySelector(`.row1[data-open="${expanded}"]`).setAttribute("aria-expanded", "true");
   }
 }
 
 function wireShot(scope, s) {
   const ts = s.timestamp;
   const keep = (key, value) => drafts.set(ts, {...draft(ts), [key]: value});
-  for (const [cls, key] of [["grind","grind"], ["notes","notes"], ["yield","yield"], ["prof","prof"]])
+  for (const [cls, key] of [["grind","grind"], ["notes","notes"], ["yield","yield"], ["prof","prof"], ["fileas","coffee"]])
     scope.querySelectorAll(`.${cls}[data-ts="${ts}"]`).forEach(x => x.oninput = () => {
       keep(key, x.value);
       if (key !== "grind") return;
@@ -1383,17 +1913,21 @@ function wireShot(scope, s) {
       row.querySelector(".gsave").hidden = !unsaved(s, x.value);
     });
   scope.querySelectorAll(`.star[data-ts="${ts}"]`).forEach(b => b.onclick = () => {
-    scope.querySelectorAll(`.star[data-ts="${ts}"]`).forEach(x => x.classList.remove("on"));
-    b.classList.add("on");
+    scope.querySelectorAll(`.star[data-ts="${ts}"]`).forEach(x => {
+      x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b));
+    });
     keep("rating", Number(b.getAttribute("data-rate")));
   });
   scope.querySelectorAll(`.more[data-ts="${ts}"] summary`).forEach(x =>
     x.onclick = () => moreOpen.set(ts, !x.parentNode.open));
+  scope.querySelectorAll(`.taste[data-ts="${ts}"] summary`).forEach(x =>
+    x.onclick = () => tasteOpen.set(ts, !x.parentNode.open));
   scope.querySelectorAll(`.vbtn[data-ts="${ts}"]`).forEach(b => b.onclick = () => saveVerdict(scope, s, b));
   scope.querySelectorAll(`.gsave[data-ts="${ts}"]`).forEach(b => b.onclick = () => saveGrind(scope, s, b));
   scope.querySelectorAll(`.rsave[data-ts="${ts}"]`).forEach(b => b.onclick = () => rateShot(scope, s, b));
-  scope.querySelectorAll(`.rchart[data-ts="${ts}"]`).forEach(b => b.onclick = () => toggleChart(ts));
-  scope.querySelectorAll(`.assignBtn[data-ts="${ts}"]`).forEach(b => b.onclick = () => assignShot(ts));
+  scope.querySelectorAll(`.rchart[data-ts="${ts}"]`).forEach(b => b.onclick = () => toggleChart(scope, ts));
+  scope.querySelectorAll(`.assignBtn[data-ts="${ts}"]`).forEach(b => b.onclick = () =>
+    assignShot(ts, scope.querySelector(`.fileas[data-ts="${ts}"]`).value));
   scope.querySelectorAll(`.applyFix[data-ts="${ts}"]`).forEach(b => b.onclick = () => applyFix(s));
   scope.querySelectorAll(`.doneShot[data-ts="${ts}"]`).forEach(b => b.onclick = () => markHandled(ts));
   scope.querySelectorAll(`.reopenShot[data-ts="${ts}"]`).forEach(b => b.onclick = () => unmarkHandled(ts));
@@ -1402,6 +1936,8 @@ function wireShot(scope, s) {
 // Redraw after a save, even though the tap left focus inside the card.
 async function redraw() {
   if (document.activeElement) document.activeElement.blur();
+  // Older pages don't come with the poll: read the same number again.
+  if (older.length) { try { await loadOlder(older.length); } catch (e) {} }
   shotSig = null;
   await refresh();
 }
@@ -1459,21 +1995,23 @@ async function rateShot(scope, s, btn) {
 function applyFix(s) {
   const sug = s.diagnosis && s.diagnosis.suggested;
   if (!sug || !s.profileName) return;
-  pushedFromShot = s.timestamp;
   // The bean's full name, so the fix replaces its profile instead of adding one
   // that has lost the roaster.
   const c = savedCoffees.find(x => x.id === s.coffeeId);
   openPush(s.profileName, s.profileSource || "community",
            {temperature: sug.temperature, yieldGrams: sug.yieldGrams},
            c ? {id: c.id, name: c.name, roaster: c.roaster || ""} : {name: s.coffeeName || "", roaster: ""});
+  pushedFromShot = s.timestamp;   // after openPush, which clears it
 }
 
-async function assignShot(ts) {
-  const id = activeCoffeeId;
-  if (!id) { sheet("beanSheet", true); return; }
-  await fetch("/api/shots/assign", {method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({timestamp: ts, coffeeId: id})});
-  redraw();
+async function assignShot(ts, id) {
+  if (!id) return;
+  try {
+    const j = await (await fetch("/api/shots/assign", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify({timestamp: ts, coffeeId: id})})).json();
+    if (!j.ok) alert(j.error || "Couldn't file that shot.");
+  } catch (e) { alert(String(e)); }
+  await redraw();
 }
 
 // The newest shot's card shows its curve unasked. It is redrawn with the card, so
@@ -1481,7 +2019,7 @@ async function assignShot(ts) {
 let leadChart = {ts: null};
 async function showLeadChart(ts) {
   if (leadChart.ts !== ts) leadChart = {ts, html: "", closed: false, loading: false};
-  const mine = leadChart, box = $("chart-" + ts);
+  const mine = leadChart, find = () => $("lastShot").querySelector(`[id="chart-${ts}"]`), box = find();
   if (mine.closed || !box) return;
   box.innerHTML = mine.html || "…";
   if (mine.html || mine.loading) return;
@@ -1489,7 +2027,7 @@ async function showLeadChart(ts) {
   const got = await fetchChart(ts);
   mine.loading = false;
   if (got.ok) mine.html = got.html;          // a failure is tried again on the next redraw
-  const now = $("chart-" + ts);              // the card may have been redrawn meanwhile
+  const now = find();                        // the card may have been redrawn meanwhile
   if (now && leadChart === mine && !mine.closed) now.innerHTML = got.html;
 }
 
@@ -1502,10 +2040,10 @@ async function fetchChart(ts) {
   } catch (e) { return {ok: false, html: esc(String(e))}; }
 }
 
-async function toggleChart(ts) {
-  const box = $("chart-" + ts);
+async function toggleChart(scope, ts) {
+  const box = scope.querySelector(`[id="chart-${ts}"]`);
   if (!box) return;
-  if (box.closest("#lastShot")) {
+  if (scope.id === "lastShot") {
     leadChart.closed = !!box.innerHTML;
     if (leadChart.closed) box.innerHTML = ""; else showLeadChart(ts);
     return;
@@ -1521,11 +2059,12 @@ async function toggleChart(ts) {
 // shape, not a measurement.
 function shotChart(tr, meta) {
   const t = tr.t || [];
-  if (t.length < 2) return "";
+  const none = `<div class="muted" style="margin-top:10px">No curve — this shot recorded no readings.</div>`;
+  if (t.length < 2) return none;
   // Compact is the same renderer at card size — a second chart function would
   // be a second thing to keep honest.
   const small = meta && meta.compact;
-  const W = 620, H = small ? 130 : 210, ML = 34, MR = small ? 12 : 36, MT = 12, MB = 26;
+  const W = 320, H = small ? 160 : 220, ML = 24, MR = small ? 10 : 30, MT = 20, MB = 34;
   const x0 = ML, x1 = W - MR, y0 = MT, y1 = H - MB;
   const t0 = t[0], tEnd = t[t.length - 1] || 1, span = (tEnd - t0) || 1;
   const X = v => x0 + (x1 - x0) * ((v - t0) / span);
@@ -1568,7 +2107,7 @@ function shotChart(tr, meta) {
     legend += `<span><i style="background:${sr.colour}${sr.faint ? ";opacity:.45" : ""}"></i>${esc(sr.label)}
       <b>${peak(sr.key).toFixed(1)} ${esc(sr.unit)}</b></span>`;
   }
-  if (!paths) return `<div class="muted" style="margin-top:10px">No curve — this shot recorded no readings.</div>`;
+  if (!paths) return none;
 
   // Four bands, so the left and right axes share their gridlines.
   const BANDS = 4;
@@ -1583,18 +2122,18 @@ function shotChart(tr, meta) {
         class="ax">${(RIGHT_HI * i / BANDS).toFixed(0)}</text>`);
   }
   // Time ticks: every 10s, or every 5s on a short shot.
-  const step = span <= 30 ? 5 : 10;
+  const step = [5, 10, 20, 30].find(n => span / n <= 8) || 60;
   for (let k = step; k <= span; k += step) {
     const px = X(t0 + k);
     grid += `<line x1="${px.toFixed(1)}" y1="${y0}" x2="${px.toFixed(1)}" y2="${y1}"
       stroke="var(--line)" stroke-width="1" opacity="0.45"/>`;
-    ticks += `<text x="${px.toFixed(1)}" y="${y1 + 14}" text-anchor="middle" class="ax">${k}</text>`;
+    ticks += `<text x="${px.toFixed(1)}" y="${y1 + 16}" text-anchor="middle" class="ax">${k}</text>`;
   }
   const axes = `<line x1="${x0}" y1="${y0}" x2="${x0}" y2="${y1}" stroke="var(--line)"/>` +
     (small ? "" : `<line x1="${x1}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="var(--line)"/>`);
-  const titles = `<text x="${x0 - 6}" y="${y0 - 3}" text-anchor="end" class="ax">${small ? "bar · ml/s" : "bar · g/s"}</text>` +
-    (small ? "" : `<text x="${x1 + 6}" y="${y0 - 3}" text-anchor="start" class="ax">g</text>`) +
-    `<text x="${((x0 + x1) / 2).toFixed(1)}" y="${H - 4}" text-anchor="middle" class="ax">seconds</text>`;
+  const titles = `<text x="0" y="${y0 - 9}" class="ax">${small ? "bar · ml/s" : "bar · g/s"}</text>` +
+    (small ? "" : `<text x="${W}" y="${y0 - 9}" text-anchor="end" class="ax">g</text>`) +
+    `<text x="${((x0 + x1) / 2).toFixed(1)}" y="${H - 3}" text-anchor="middle" class="ax">seconds</text>`;
 
   return `<svg viewBox="0 0 ${W} ${H}" role="img"
       aria-label="Shot curve: pressure and flow against the left axis, weight against the right.">
@@ -1603,8 +2142,8 @@ function shotChart(tr, meta) {
 }
 
 // ── power + settings ────────────────────────────────────────────────────
-$("powerBtn").onclick = async () => {
-  const b = $("powerBtn"), turningOn = b.textContent.indexOf("start") === 0;
+$("powerBtn").onclick = $("mPower").onclick = async e => {
+  const b = e.currentTarget, turningOn = b.textContent.indexOf("start") === 0;
   b.disabled = true; b.textContent = "…";
   try {
     const j = await (await fetch("/api/power", {method:"POST", headers:{"Content-Type":"application/json"},
@@ -1623,9 +2162,13 @@ $("machineHostBtn").onclick = async () => {
 };
 
 loadSaved();
+loadCanScan();
 loadProfiles();
-refresh();
-setInterval(refresh, 2000);
+// Every second while a shot runs, else every two.
+async function poll() {
+  try { await refresh(); } finally { setTimeout(poll, capturing ? 1000 : 2000); }
+}
+poll();
 // The machine is usually off when the page loads; pick its profiles up
 // once it comes on, then stop asking.
 const profilePoll = setInterval(async () => {
@@ -1633,6 +2176,7 @@ const profilePoll = setInterval(async () => {
   await loadProfiles();
   await loadMachineProfiles();
 }, 30000);
+history.replaceState(null, "");   // a reload must not keep an old screen's entry
 showView("shot");   // always start where the work is
 </script>
 </body>
@@ -1661,11 +2205,13 @@ def _is_local_name(host: str) -> bool:
 
 
 def refusal(headers) -> str | None:
-    """Why a command must not run, or None if it may.
+    """Why a command or a data read must not run, or None if it may.
 
     There is no login: being on the network is the permission. But a browser on
     the network also runs other people's pages, and any of them can send a POST
     here. Without this, a web page could push a profile or switch a boiler on.
+    A GET under /api/ is checked too: a domain rebound to this box could
+    otherwise read the coffees and shots.
 
     A request with no Origin and no Sec-Fetch-Site didn't come from a browser
     page (curl, a script), so it is judged on Host alone.
@@ -1703,6 +2249,36 @@ def _grind_updates(body: dict) -> dict:
     return updates
 
 
+def _coffee_from_form(form: dict) -> dict:
+    """The coffee form as a coffee dict. Raises ValueError without a roast level."""
+    return coffee_input.build_coffee(
+        roast_level=form.get("roastLevel", ""),
+        name=form.get("name", ""),
+        roaster=form.get("roaster", ""),
+        area=form.get("area", ""),
+        altitude=coffee_input.parse_altitude(form.get("altitude", "")),
+        variety=form.get("variety", ""),
+        process=coffee_input.match_process(form.get("process", "")),
+        roast_date=coffee_input.parse_roast_date(form.get("roastDate", "")),
+        notes=form.get("notes", ""),
+        is_blend=bool(form.get("isBlend")),
+        robusta_percent=coffee_input.parse_percent(form.get("robustaPercent", "")),
+    )
+
+
+def _coffees(data_dir: pathlib.Path) -> list[dict]:
+    """The saved coffees for the page, each with its days since roast: the page
+    never does date arithmetic."""
+    records = store.list_coffees(data_dir)
+    for record in records:
+        try:
+            roasted = date.fromisoformat(record["bagRoastDate"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        record["daysSinceRoast"] = (clock.today() - roasted).days
+    return records
+
+
 class _Handler(BaseHTTPRequestHandler):
     data_dir: pathlib.Path
     machine_host: str
@@ -1730,7 +2306,18 @@ class _Handler(BaseHTTPRequestHandler):
             raise ValueError("Request body too large.")
         return json.loads(self.rfile.read(length).decode("utf-8"))
 
+    def _refused(self) -> bool:
+        """Answer 403 and say so when `refusal` objects."""
+        why = refusal(self.headers)
+        if why:
+            log.warning("%s (%s from %s)", why, self.path, self.address_string())
+            self.close_connection = True      # any body is left unread
+            self._send_json({"error": why}, status=403)
+        return bool(why)
+
     def do_GET(self):
+        if self.path.startswith("/api/") and self._refused():
+            return
         if self.path in ("/", "/index.html"):
             body = _PAGE.encode("utf-8")
             self.send_response(200)
@@ -1741,8 +2328,12 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == "/font.woff2":
+            self._send_font()
         elif self.path == "/api/coffees":
-            self._send_json({"coffees": store.list_coffees(self.data_dir)})
+            self._send_json({"coffees": _coffees(self.data_dir)})
+        elif self.path.partition("?")[0] == "/api/shots":
+            self._handle_shots_page()
         elif self.path == "/api/profiles":
             self._handle_profiles()
         elif self.path == "/api/machine":
@@ -1756,18 +2347,25 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def _send_font(self):
+        body = _FONT.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "font/woff2")
+        self.send_header("Cache-Control", "max-age=604800")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
-        why = refusal(self.headers)
-        if why:
-            log.warning("%s (%s from %s)", why, self.path, self.address_string())
-            self.close_connection = True      # the body is left unread
-            self._send_json({"error": why}, status=403)
+        if self._refused():
             return
         try:
             if self.path == "/api/recommend":
                 self._handle_recommend()
             elif self.path == "/api/apply":
                 self._handle_apply()
+            elif self.path == "/api/coffees/save":
+                self._handle_coffee_save()
             elif self.path == "/api/coffees/delete":
                 self._handle_coffee_delete()
             elif self.path == "/api/extract":
@@ -1798,23 +2396,24 @@ class _Handler(BaseHTTPRequestHandler):
             log.exception("request failed")
             self._send_json({"error": f"Server error: {exc}"}, status=500)
 
+    def _handle_shots_page(self):
+        """One page of older shots. Read-only."""
+        query = urllib.parse.parse_qs(self.path.partition("?")[2], keep_blank_values=True)
+        try:
+            page = shots.page(self.data_dir, query.get("before", [None])[0])
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, status=400)
+            return
+        self._send_json(page)
+
     def _handle_recommend(self):
         self._touch_power()
         form = self._read_json()
+        if form.get("coffeeId"):        # a saved coffee: read it, don't rewrite it
+            self._recommend_saved(str(form["coffeeId"]))
+            return
         try:
-            coffee = coffee_input.build_coffee(
-                roast_level=form.get("roastLevel", ""),
-                name=form.get("name", ""),
-                roaster=form.get("roaster", ""),
-                area=form.get("area", ""),
-                altitude=coffee_input.parse_altitude(form.get("altitude", "")),
-                variety=form.get("variety", ""),
-                process=coffee_input.match_process(form.get("process", "")),
-                roast_date=coffee_input.parse_roast_date(form.get("roastDate", "")),
-                notes=form.get("notes", ""),
-                is_blend=bool(form.get("isBlend")),
-                robusta_percent=coffee_input.parse_percent(form.get("robustaPercent", "")),
-            )
+            coffee = _coffee_from_form(form)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, status=400)
             return
@@ -1827,7 +2426,23 @@ class _Handler(BaseHTTPRequestHandler):
         # has to come from the saved record.
         record = store.load_by_shot_id(self.data_dir, saved_id) or {}
         coffee.update({k: record[k] for k in store.PINNED_FIELDS if k in record})
+        self._send_recommendation(coffee, saved_id)
 
+    def _recommend_saved(self, file: str):
+        """The coffee page's recommendation, from the record as saved and the roast
+        date last given for it."""
+        record = next((c for c in store.list_coffees(self.data_dir) if c["file"] == file), None)
+        if record is None:
+            self._send_json({"error": "That coffee isn't saved any more."}, status=404)
+        elif record.get("roastLevel") not in coffee_input.VALID_ROAST_LEVELS:
+            self._send_json({"error": "No roast level saved. Edit the coffee and pick one."},
+                            status=400)
+        else:
+            self._send_recommendation(
+                store.record_to_coffee(record, record.get("bagRoastDate")),
+                record.get("id") or file)
+
+    def _send_recommendation(self, coffee: dict, saved_id: str | None):
         profiles = engine.load_profiles(self.data_dir)
         rec = engine.recommend(coffee, profiles, self.data_dir)
         # Put the generated profile on disk under its own source, so pushing it
@@ -1837,12 +2452,55 @@ class _Handler(BaseHTTPRequestHandler):
             machine.save_generated_profile(self.data_dir, rec["generated"]["profile"])
         self._send_json({"coffee": coffee, "recommendation": rec, "savedCoffeeId": saved_id})
 
+    def _handle_coffee_save(self):
+        """Add a coffee to the list, or merge into it, with no recommendation.
+
+        `replace` with `id` is the edit screen: what the form shows becomes what
+        is saved, so an emptied box is emptied on disk. Name and roaster stay."""
+        form = self._read_json()
+        old = None
+        if form.get("replace"):
+            old = next((c for c in store.list_coffees(self.data_dir)
+                        if c["file"] == form.get("id")), None)
+            if old is None:
+                self._send_json({"error": "That coffee isn't saved any more."}, status=404)
+                return
+            form = {**form, "name": old.get("name", ""), "roaster": old.get("roaster", "")}
+        error = None
+        if not str(form.get("name") or "").strip():
+            error = "Give the coffee a name."
+        elif str(form.get("roastLevel") or "").strip().lower() not in coffee_input.VALID_ROAST_LEVELS:
+            error = "Pick a roast level."
+        else:
+            # Saving something unreadable would silently drop it.
+            for key, parse, what in (("roastDate", coffee_input.parse_roast_date, "roast date"),
+                                     ("altitude", coffee_input.parse_altitude, "altitude")):
+                text = str(form.get(key) or "").strip()
+                if text and not parse(text):
+                    error = f"I can't read that {what}."
+        if error:
+            self._send_json({"error": error}, status=400)
+            return
+        coffee = _coffee_from_form(form)
+        slug = old["file"] if old else store.record_slug(coffee["name"], coffee.get("roaster", ""))
+        there = next((c for c in store.list_coffees(self.data_dir) if c["file"] == slug), None)
+        same = lambda c: [" ".join(str(c.get(k) or "").split()).lower() for k in ("name", "roaster")]
+        # Two different pairs can make one file name ("Guji" + "Lot 5", "Guji Lot" + "5").
+        if there and not old and same(there) != same(coffee):
+            by = f" by {there['roaster']}" if there.get("roaster") else ""
+            self._send_json({"error": f"'{there.get('name', '')}'{by} is already saved under almost "
+                             "the same name. Change the name or roaster a little."}, status=400)
+            return
+        existed = there is not None
+        store.save_coffee(self.data_dir, coffee, replace=bool(old), file=slug, new_bag=True)
+        self._send_json({"id": slug, "existed": existed, "coffees": _coffees(self.data_dir)})
+
     def _handle_coffee_delete(self):
         body = self._read_json()
         # Say whether it worked. Swallowing the result is how a delete button
         # that never deleted anything looked like a working one for a week.
         deleted = store.delete_coffee(self.data_dir, body.get("id", ""), by_name=False)
-        self._send_json({"deleted": deleted, "coffees": store.list_coffees(self.data_dir)})
+        self._send_json({"deleted": deleted, "coffees": _coffees(self.data_dir)})
 
     def _handle_extract(self):
         body = self._read_json()
@@ -1940,6 +2598,7 @@ class _Handler(BaseHTTPRequestHandler):
             "maxTemperatureOffsetC": prefs.MAX_TEMPERATURE_OFFSET_C,
             "maxRatioOffset": prefs.MAX_RATIO_OFFSET,
             "summary": prefs.describe(self.data_dir),
+            "canScan": vision.configured(),     # never the key itself
             # Which learned offsets your preference is currently standing in for.
             "supersedesCalibration": [
                 field for field, offset in
@@ -2153,6 +2812,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         if not confirm:
+            action, changes = machine.push_lines(prepared)
             self._send_json(
                 {
                     "profile": prepared["profile"],
@@ -2160,7 +2820,8 @@ class _Handler(BaseHTTPRequestHandler):
                     "boundsOk": prepared["boundsOk"],
                     "newName": prepared["newName"],
                     "canPush": prepared["raw"] is not None,
-                    "willDo": machine.describe_push(prepared),
+                    "action": action,
+                    "changes": changes,
                 }
             )
             return

@@ -2,8 +2,9 @@
 
 One file per bean under data/coffees/, keyed by a slug of name (+ roaster). We
 store the bean's *identity* (the stable attributes) and deliberately drop the
-per-bag roast date, since freshness changes every time you buy the bag — the
-caller re-asks the roast date on reuse. Stays within the project's "plain JSON,
+per-bag `roastDate`, since freshness changes every time you buy the bag. The last
+one given is kept as `bagRoastDate`, which only a caller that shows it sends back;
+the CLI re-asks on reuse. Stays within the project's "plain JSON,
 no database" convention (CLAUDE.md).
 """
 
@@ -48,11 +49,21 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip().lower())
 
 
-def save_coffee(data_dir: pathlib.Path, coffee: dict[str, Any]) -> pathlib.Path | None:
+# What the coffee form can show, and so what an edit is allowed to clear.
+_FORM_FIELDS = {"roastLevel", "name", "roaster", "origin", "altitudeMeters", "variety",
+                "process", "flavorNotes", "isBlend", "robustaPercent", "bagRoastDate"}
+
+
+def save_coffee(data_dir: pathlib.Path, coffee: dict[str, Any], replace: bool = False,
+                file: str | None = None, new_bag: bool = False) -> pathlib.Path | None:
     """Persist a bean record. No-op (returns None) when the coffee has no name.
 
     Merges over any existing record for the same slug so details accumulate across
-    searches (e.g. altitude added on a later visit).
+    searches (e.g. altitude added on a later visit). `replace` drops the form's own
+    fields from the old record first, so clearing one sticks; pinned settings and
+    anything the form doesn't show survive. `new_bag` drops the last bag's roast
+    date, so one given without a date doesn't inherit it. `file` names the record to write when
+    it isn't the one the name would give.
     """
     name = (coffee.get("name") or "").strip()
     if not name:
@@ -63,11 +74,25 @@ def save_coffee(data_dir: pathlib.Path, coffee: dict[str, Any]) -> pathlib.Path 
 
     record = {k: v for k, v in coffee.items() if k not in _TRANSIENT}
     record["id"] = slug
+    if coffee.get("roastDate"):
+        record["bagRoastDate"] = coffee["roastDate"]
 
-    path = _dir(data_dir) / f"{slug}.json"
+    path = _dir(data_dir) / f"{file or slug}.json"
     if path.exists():
         try:
             existing = json.loads(path.read_text())
+            if new_bag:
+                existing.pop("bagRoastDate", None)
+            if replace:
+                # The form has one box for origin: unless it changed, keep the
+                # country and farm it can't show.
+                region = lambda r: (r.get("origin") or {}).get("region", "")
+                same_origin = region(existing) == region(record)
+                if same_origin:
+                    record.pop("origin", None)
+                record["id"] = existing.get("id", slug)
+                existing = {k: v for k, v in existing.items()
+                            if k not in _FORM_FIELDS or (k == "origin" and same_origin)}
             existing.update(record)  # new values win, old extra fields survive
             record = existing
         except Exception:
@@ -200,7 +225,7 @@ def record_to_coffee(record: dict[str, Any], roast_date: str | None = None) -> d
     Reattaches a fresh roast date (if given) and a date-tagged id; drops store-only
     bookkeeping fields.
     """
-    coffee = {k: v for k, v in record.items() if k not in {"savedAt", "file"}}
+    coffee = {k: v for k, v in record.items() if k not in {"savedAt", "file", "bagRoastDate"}}
     name = coffee.get("name", "")
     roaster = coffee.get("roaster", "")
     date_tag = roast_date or clock.date_tag()

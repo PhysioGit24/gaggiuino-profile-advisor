@@ -1,14 +1,18 @@
 """Read a coffee bag / screenshot image into form fields, via a vision LLM.
 
 The web server and CLI run standalone on the user's machine, so extraction calls
-an external vision API at runtime with the user's own key. Two providers are
+an external vision API at runtime with the user's own key. Three providers are
 supported and chosen by environment:
 
-  GAGGIUINO_VISION_PROVIDER = anthropic | openai
-      (default: auto — Anthropic if ANTHROPIC_API_KEY is set, else OpenAI if
-       OPENAI_API_KEY is set)
+  GAGGIUINO_VISION_PROVIDER = anthropic | openai | gemini
+      (default: auto — the first of those three whose key is set)
   GAGGIUINO_VISION_MODEL    = override the per-provider default model
-  ANTHROPIC_API_KEY / OPENAI_API_KEY = the credential
+  ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY = the credential
+
+Gemini has a free tier, so its errors are written for the person holding the
+phone. They never quote the reply or the exception, which could repeat the key.
+The free tier is often overloaded, so a 500/502/503/504 or a timeout is tried
+once more, two seconds later, on a lighter model (or the one you set).
 
 Only httpx is used (already a dependency) — no vendor SDKs.
 """
@@ -16,13 +20,18 @@ Only httpx is used (already a dependency) — no vendor SDKs.
 import json
 import os
 import re
+import time
 from typing import Any
 
 import httpx
 
 from advisor.coffee_input import VALID_ROAST_LEVELS, match_process
 
-_DEFAULT_MODEL = {"anthropic": "claude-haiku-4-5-20251001", "openai": "gpt-4o-mini"}
+_DEFAULT_MODEL = {"anthropic": "claude-haiku-4-5-20251001", "openai": "gpt-4o-mini",
+                  "gemini": "gemini-3.8-flash"}
+_GEMINI_LIGHTER = "gemini-3.5-flash-lite"
+# In the order they are tried.
+_KEY = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY"}
 
 # The form field keys we want back — same keys the web form posts.
 _FIELDS = ["name", "roaster", "area", "altitude", "variety", "process", "roastLevel", "roastDate", "notes"]
@@ -48,16 +57,23 @@ _PROMPT = (
 
 def _provider() -> str:
     p = (os.environ.get("GAGGIUINO_VISION_PROVIDER") or "").strip().lower()
-    if p in ("anthropic", "openai"):
+    if p in _KEY:
         return p
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return "anthropic"
-    if os.environ.get("OPENAI_API_KEY"):
-        return "openai"
+    for provider, key in _KEY.items():
+        if os.environ.get(key):
+            return provider
     raise RuntimeError(
-        "No vision API key configured. Set ANTHROPIC_API_KEY or OPENAI_API_KEY "
-        "(optionally GAGGIUINO_VISION_PROVIDER=anthropic|openai) to scan photos."
+        "No vision API key configured. Set GEMINI_API_KEY, ANTHROPIC_API_KEY or "
+        "OPENAI_API_KEY to scan photos."
     )
+
+
+def configured() -> bool:
+    """Is there a key to read a photo with? Says nothing about whether it works."""
+    try:
+        return bool(os.environ.get(_KEY[_provider()]))
+    except RuntimeError:
+        return False
 
 
 def _model(provider: str) -> str:
@@ -163,6 +179,52 @@ def _call_openai(model: str, image_b64: str, media_type: str) -> str:
     return data["choices"][0]["message"]["content"] or ""
 
 
+def _call_gemini(model: str, image_b64: str, media_type: str) -> str:
+    resp = httpx.post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()},
+        json={"contents": [{"parts": [
+            {"inline_data": {"mime_type": media_type, "data": image_b64}},
+            {"text": _PROMPT},
+        ]}]},
+        timeout=30.0,   # two tries, so the phone waits about a minute at most
+    )
+    resp.raise_for_status()
+    candidates = resp.json().get("candidates") or [{}]
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+    if not text.strip():
+        raise RuntimeError("Gemini couldn't read that photo.")
+    return text
+
+
+def _call_gemini_twice(model: str, image_b64: str, media_type: str) -> str:
+    """Once more when Gemini itself is struggling. Anything else is raised as is."""
+    again = model if os.environ.get("GAGGIUINO_VISION_MODEL") else _GEMINI_LIGHTER
+    for attempt, name in enumerate((model, again)):
+        if attempt:
+            time.sleep(2)
+        try:
+            return _call_gemini(name, image_b64, media_type)
+        except httpx.TimeoutException:
+            pass
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in (500, 502, 503, 504):
+                raise
+    raise RuntimeError("Gemini is busy right now. Try again in a minute or type it in.")
+
+
+def _gemini_error(response: httpx.Response) -> str:
+    code = response.status_code
+    if code == 429:
+        return "The free Gemini limit is used up for now. Try later or type it in."
+    # A 400 is also what a bad photo gets, so it has to name the key.
+    if code in (401, 403) or (code == 400 and any(
+            sign in response.text for sign in ("API_KEY", "API key"))):
+        return "Gemini refused the key. Check GEMINI_API_KEY."
+    return f"Gemini couldn't read that photo (error {code}). Try again or type it in."
+
+
 def extract_coffee_from_image(image_b64: str, media_type: str = "image/jpeg") -> dict[str, str]:
     """Read an image (base64) into normalized coffee form fields.
 
@@ -173,11 +235,18 @@ def extract_coffee_from_image(image_b64: str, media_type: str = "image/jpeg") ->
         raise ValueError("No image data provided.")
     provider = _provider()
     model = _model(provider)
+    if not os.environ.get(_KEY[provider]):
+        raise RuntimeError(f"Set {_KEY[provider]} to scan photos.")
+    call = {"anthropic": _call_anthropic, "openai": _call_openai, "gemini": _call_gemini_twice}[provider]
     try:
-        text = (_call_anthropic if provider == "anthropic" else _call_openai)(model, image_b64, media_type)
+        text = call(model, image_b64, media_type)
     except httpx.HTTPStatusError as exc:
+        if provider == "gemini":
+            raise RuntimeError(_gemini_error(exc.response)) from exc
         detail = exc.response.text[:300] if exc.response is not None else str(exc)
         raise RuntimeError(f"{provider} vision request failed ({exc.response.status_code}): {detail}") from exc
     except httpx.HTTPError as exc:
+        if provider == "gemini":
+            raise RuntimeError("Could not reach Gemini. Try again or type it in.") from exc
         raise RuntimeError(f"Could not reach {provider} vision API: {exc}") from exc
     return _normalize_extracted(_extract_json(text))

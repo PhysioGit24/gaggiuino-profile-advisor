@@ -9,6 +9,7 @@ no active coffee land under the "_unassigned" id and can be reassigned later.
 What the user says about a shot lives on it: a rating, or a better/same/worse
 `verdict` against the shot at `comparedTo`. That evidence, not recency, picks the
 bean's best shot (`best_known`); `comparisons` pairs the answered shots for export.
+An aborted shot is never the one compared with.
 """
 
 import json
@@ -25,6 +26,8 @@ log = logging.getLogger(__name__)
 UNASSIGNED = "_unassigned"
 # Further back than this, nobody remembers how the shot tasted.
 PREVIOUS_MAX_AGE = timedelta(days=14)
+# A shot that stopped here was abandoned: by the cup, or by the clock with no scale.
+ABORTED_UNDER_GRAMS, ABORTED_UNDER_SECONDS = 10, 10
 
 
 def _shots_dir(data_dir: pathlib.Path) -> pathlib.Path:
@@ -116,10 +119,32 @@ def recent_summaries(data_dir: pathlib.Path, limit: int = 10) -> list[dict[str, 
     cached = _recent
     if cached is None or cached[0] != key:
         records = list_shots(data_dir)
-        cached = _recent = (key, [
-            {**shot_summary(s), "previous": _previous_summary(previous_shot(records, s))}
-            for s in records[:limit]])
+        cached = _recent = (key, [_listed(records, s) for s in records[:limit]])
     return cached[1]
+
+
+def _listed(records: list[dict[str, Any]], shot: dict[str, Any]) -> dict[str, Any]:
+    return {**shot_summary(shot), "previous": _previous_summary(previous_shot(records, shot))}
+
+
+def page(data_dir: pathlib.Path, before: str | None, limit: int = 30) -> dict[str, Any]:
+    """Shots strictly older than `before` (all of them for None), newest first.
+
+    A shot without a readable timestamp has no place in the order and is left
+    out. Shots of one moment stay on one page, since the next starts after it.
+    Raises ValueError when `before` isn't a timestamp.
+    """
+    edge = None
+    if before is not None and (edge := _when(before)) is None:
+        raise ValueError(f"'{before}' isn't a timestamp")
+    records = list_shots(data_dir)
+    older = [(when, s) for s in records
+             if (when := _when(s.get("timestamp"))) and (edge is None or when < edge)]
+    older.sort(key=lambda pair: pair[0], reverse=True)
+    end = min(limit, len(older))
+    while 0 < end < len(older) and older[end][0] == older[end - 1][0]:
+        end += 1
+    return {"shots": [_listed(records, s) for _, s in older[:end]], "more": end < len(older)}
 
 
 def _when(timestamp: Any) -> datetime | None:
@@ -131,14 +156,22 @@ def _when(timestamp: Any) -> datetime | None:
     return when if when.tzinfo else when.replace(tzinfo=clock.LOCAL)
 
 
+def _aborted(shot: dict[str, Any]) -> bool:
+    grams = shot.get("yieldGrams") or shot.get("finalWeightGrams")
+    if grams:
+        return grams < ABORTED_UNDER_GRAMS
+    seconds = shot.get("durationSeconds")
+    return seconds is not None and seconds < ABORTED_UNDER_SECONDS
+
+
 def previous_shot(records: list[dict[str, Any]], shot: dict[str, Any]) -> dict[str, Any] | None:
-    """The shot `shot` is compared with: the newest earlier clean one of its bean."""
+    """The shot `shot` is compared with: the newest earlier clean, finished one of its bean."""
     cid, when = shot.get("coffeeId"), _when(shot.get("timestamp"))
     if not cid or cid == UNASSIGNED or when is None:
         return None
     earlier = [
         (then, s) for s in records
-        if s.get("coffeeId") == cid and not blocking_anomalies(s)
+        if s.get("coffeeId") == cid and not blocking_anomalies(s) and not _aborted(s)
         and (then := _when(s.get("timestamp")))
         and timedelta(0) < when - then <= PREVIOUS_MAX_AGE]
     return max(earlier, key=lambda pair: pair[0])[1] if earlier else None
@@ -338,6 +371,18 @@ def best_known(records: list[dict[str, Any]], plausible) -> dict[str, Any] | Non
     return {**best, "whyBest": why} if best else None
 
 
+def ring_points(shot: dict[str, Any], n: int = 40) -> list[float]:
+    """The pressure trace averaged into at most `n` buckets, for drawing a ring."""
+    trace = (shot.get("trace") or {}).get("pressure") or []
+    n = min(n, len(trace))
+    out = []
+    for i in range(n):
+        values = [v for v in trace[i * len(trace) // n:(i + 1) * len(trace) // n] if v is not None]
+        if values:
+            out.append(round(sum(values) / len(values), 1))
+    return out
+
+
 def shot_summary(shot: dict[str, Any]) -> dict[str, Any]:
     """Compact view of a shot for lists/UI (no full trace arrays)."""
     return {
@@ -376,6 +421,7 @@ def shot_summary(shot: dict[str, Any]) -> dict[str, Any]:
         # annotate_shot like every other added field, so the record layout is
         # untouched and an unlinked shot simply has None here.
         "roastReadingId": shot.get("roastReadingId"),
+        "ring": ring_points(shot),
     }
 
 

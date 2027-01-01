@@ -608,6 +608,36 @@ def describe_push(prepared: dict) -> str:
     return will + (f" Sending {summary}." if changed else "")
 
 
+def push_lines(prepared: dict) -> tuple[str, list[str]]:
+    """`describe_push` for a screen: the action in a sentence, then each change once.
+
+    Over a profile already there, the changes are against the machine's copy;
+    for a new one they are the numbers baked into the library's.
+    """
+    plan = prepared["plan"]
+    if not prepared["boundsOk"] or plan is None:
+        return describe_push(prepared), []
+    host, name = prepared["host"], plan["name"]
+    if plan["action"] == "create":
+        # "temp 93→93°C" is a number being sent, not a change: say it once.
+        changes = [re.sub(r"(\S+)→\1(?=[°g])", r"\1", c) for c in prepared["summary"].split(" · ")]
+        action = f"Adds '{name}' to {host} and selects it."
+    else:
+        changes = plan["diff"]["structural"] + plan["diff"]["params"]
+        action = (f"Replaces '{name}' on {host} and selects it." if plan["action"] == "replace" else
+                  f"Adds '{name}' to {host} beside '{plan['family'][-1]['name']}' and selects it.")
+        # The diff names only what differs: say the rest of what goes, once.
+        params = prepared.get("params") or {}
+        rest = [f"{_fmt(params[key])}{unit}" for word, key, unit in (
+                    ("temp ", "temperature", "°C"), ("dose ", "doseGrams", "g in"),
+                    ("yield ", "yieldGrams", "g out"))
+                if params.get(key) is not None
+                and not any(c.startswith(word) for c in plan["diff"]["params"])]
+        if rest:
+            action += f" Sends {', '.join(rest)}."
+    return action, changes or ["no measurable change"]
+
+
 def push_prepared(prepared: dict) -> dict:
     """Send what `prepare_push` described. Caller must have confirmed."""
     if not prepared["boundsOk"]:
