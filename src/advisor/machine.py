@@ -15,6 +15,8 @@ import json
 import logging
 import pathlib
 import re
+import threading
+import time
 
 import httpx
 
@@ -32,6 +34,8 @@ log = logging.getLogger(__name__)
 MAX_PROFILE_NAME_CHARS = 35
 
 _TIMEOUT = 8.0
+# One switch at a time: the machine stalls, and the later choice must be sent last.
+_SELECT_LOCK = threading.Lock()
 
 
 def profile_name_for(name: str, roaster: str = "", version: int = 1) -> str:
@@ -405,6 +409,62 @@ def list_profiles(host: str, data_dir: pathlib.Path | None = None) -> list[dict]
     if cache and out:
         jsonfile.write(cache, out)
     return out
+
+
+def select_for_bean(host: str, data_dir: pathlib.Path, bean_name: str,
+                    source: str = "", name: str = "") -> dict:
+    """Make the bean's profile the machine's current one, if it is already there.
+
+    The one write that needs no confirm: it only selects, and never during a
+    shot. With a profile `name`, the version with the same phases as it. Returns
+    {"status", "message"}.
+    """
+    def said(status, message):
+        return {"status": status, "message": message}
+
+    def read(client):
+        resp = client.get("/api/system/status")
+        resp.raise_for_status()
+        frame = resp.json()
+        if isinstance(frame, list) and frame:
+            frame = frame[0]
+        if not isinstance(frame, dict):
+            raise ValueError("not a status")
+        return frame
+
+    sent = False
+    try:
+        with _SELECT_LOCK, httpx.Client(base_url=f"http://{host}", timeout=_TIMEOUT) as client:
+            # Read first: list_profiles would answer from its cache.
+            now = read(client)
+            family = family_on_machine(host, bean_name, data_dir)
+            raw = load_raw_profile(data_dir, source, name) if name else None
+            if raw:
+                family = [e for e in family
+                          if e["body"] and structural_key(e["body"]) == structural_key(raw)]
+            if not family:
+                return said("needsPush", f"'{bean_name}' isn't on the machine yet.")
+            chosen = None if raw else next((e for e in family if e["selected"]), None)
+            target = chosen or family[-1]
+            pid = str(target["id"])
+            done = said("selected", f"The machine is now on '{target['name']}'.")
+            if str(now.get("profileId")) == pid:
+                return done
+            now = read(client)   # the family took a while to read
+            if any(str(now.get(k)).lower() == "true" for k in ("brewActive", "brewSwitchState")):
+                return said("busy", "A shot is running, so the machine wasn't switched.")
+            sent = True
+            client.post(f"/api/profile-select/{pid}").raise_for_status()
+            for attempt in range(3):
+                if attempt:
+                    time.sleep(1)
+                if str(read(client).get("profileId")) == pid:
+                    return done
+    except (httpx.HTTPError, ValueError):
+        if not sent:
+            return said("offline", "The machine isn't answering, so it wasn't switched. "
+                                   "Choose the coffee again when it's on.")
+    return said("failed", "The machine didn't confirm the switch. Check its screen.")
 
 
 def check(profile: dict, body: dict | None = None) -> tuple[bool, str]:

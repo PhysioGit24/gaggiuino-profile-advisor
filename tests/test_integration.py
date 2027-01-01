@@ -204,6 +204,99 @@ def test_a_profile_outside_the_safety_bounds_is_never_generated():
             generate.self_check(g["profile"])   # raises if it drifted out of range
 
 
+@contextlib.contextmanager
+def _chooser():
+    """The web app against a mock machine, with one saved coffee and two versions
+    of its profile on the machine, alike but for their phases."""
+    from http.server import ThreadingHTTPServer
+
+    from advisor import store, web
+
+    httpd, host = mock_gaggiuino.start_in_thread()
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    store.save_coffee(data_dir, {"name": "Invented Hill", "roaster": "Nobody", "roastLevel": "light"})
+    for shape, source in (("flat", "community"), ("bloom", "generated"), ("other", "stock")):
+        raw = {"name": shape, "phases": [{"type": shape}]}
+        machine._save_both(data_dir, source, shape, raw, raw)
+        if shape != "other":
+            httpd.state.add_profile({**raw, "name": "Invented Hill · Nobody" + (" v2" if shape == "bloom" else "")})
+    ids = {p["name"]: p["id"] for p in httpd.state.profiles}
+    handler = type("H", (web._Handler,), {"data_dir": data_dir, "machine_host": host})
+    app = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=app.serve_forever, daemon=True).start()
+
+    def choose(profile="", source="", coffee="invented-hill-nobody"):
+        r = httpx.post(f"http://127.0.0.1:{app.server_address[1]}/api/active-coffee", timeout=30,
+                       json={"coffeeId": coffee, "profileName": profile, "profileSource": source})
+        assert r.status_code == 200, r.text
+        assert (shots.get_active_coffee(data_dir) or {}).get("coffeeId", "") == coffee, "the filing must be saved"
+        return r.json().get("machine")
+
+    def posts():
+        return [path for method, path, _ in httpd.state.requests if method == "POST"]
+
+    try:
+        yield choose, posts, httpd, handler, ids
+    finally:
+        app.shutdown()
+        app.server_close()
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_choosing_a_coffee_switches_the_machine_to_the_chosen_version():
+    first, second = "Invented Hill · Nobody", "Invented Hill · Nobody v2"
+    with _chooser() as (choose, posts, httpd, _, ids):
+        assert choose() == {"status": "selected", "message": f"The machine is now on '{second}'."}
+        assert posts() == [f"/api/profile-select/{ids[second]}"]
+        assert choose()["status"] == "selected" and len(posts()) == 1, "already on it: no POST"
+        assert choose("flat", "community")["status"] == "selected"
+        assert httpd.state.selected_id == ids[first]
+        assert choose()["status"] == "selected" and len(posts()) == 2, "no profile named: keep it"
+        assert choose("bloom", "generated")["status"] == "selected"
+        assert httpd.state.selected_id == ids[second]
+        # Other phases than any version on the machine: it needs pushing.
+        assert choose("other", "stock") == {
+            "status": "needsPush", "message": f"'{first}' isn't on the machine yet."}
+        assert len(posts()) == 3
+
+
+def test_choosing_a_coffee_sends_nothing_when_it_should_not():
+    with _chooser() as (choose, posts, httpd, handler, ids):
+        assert choose(coffee="") is None, "clearing"
+        httpd.state.profiles = [p for p in httpd.state.profiles if "Hill" not in p["name"]]
+        assert choose()["status"] == "needsPush"
+        assert posts() == []
+    with _chooser() as (choose, posts, httpd, handler, ids):
+        for flag in ("brewActive", "brewSwitchState"):
+            httpd.state.script = [{"profileId": "1", flag: True}]
+            assert choose() == {"status": "busy",
+                                "message": "A shot is running, so the machine wasn't switched."}
+        assert posts() == []
+    with _chooser() as (choose, posts, httpd, handler, ids):
+        choose()                                      # leaves a cached profile list behind
+        handler.machine_host = "127.0.0.1:9"
+        assert choose()["status"] == "offline", "a cached list is not an answer"
+        assert len(posts()) == 1
+
+
+def test_a_switch_the_machine_never_confirms_is_reported():
+    with _chooser() as (choose, posts, httpd, _, ids):
+        # The status keeps naming the old profile.
+        httpd.state.script = [{"profileId": "1"}]
+        handler_cls = httpd.RequestHandlerClass
+
+        class Deaf(handler_cls):
+            def do_POST(self):
+                self._log_request()
+                self._json({})
+
+        httpd.RequestHandlerClass = Deaf
+        assert choose() == {"status": "failed",
+                            "message": "The machine didn't confirm the switch. Check its screen."}
+        assert len(posts()) == 1
+
+
 def test_capture_records_a_simulated_shot():
     _httpd, host = mock_gaggiuino.start_in_thread()
     data_dir = pathlib.Path(tempfile.mkdtemp())

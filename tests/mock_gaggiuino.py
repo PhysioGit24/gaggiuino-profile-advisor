@@ -141,7 +141,10 @@ class _Handler(BaseHTTPRequestHandler):
             if self.path == "/api/health":
                 self._json({"status": "ok"})
             elif self.path == "/api/system/status":
-                self._json([self.st.next_status()])  # firmware wraps it in a list
+                frame = dict(self.st.next_status())
+                if self.st.selected_id is not None:
+                    frame["profileId"] = str(self.st.selected_id)
+                self._json([frame])  # firmware wraps it in a list
             elif self.path == "/api/profiles/all":
                 # The firmware sends `selected` as the string "true"/"false", not
                 # a bool. list_profiles parses it that way; the mock has to send

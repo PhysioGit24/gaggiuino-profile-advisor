@@ -179,7 +179,9 @@ def test_nothing_writes_to_the_machine_outside_push_profile():
         tree = ast.parse(path.read_text())
 
         # Which line ranges belong to the sanctioned writers.
-        sanctioned = {"push_profile", "delete_profile"}
+        # select_for_bean only makes a profile already on the machine the current
+        # one, which Eshed asked for without a second tap; it changes no profile.
+        sanctioned = {"push_profile", "delete_profile", "select_for_bean"}
         allowed = [
             (n.lineno, n.end_lineno)
             for n in ast.walk(tree)
@@ -205,6 +207,11 @@ def test_nothing_writes_to_the_machine_outside_push_profile():
 
     # And the write path stays small: exactly one place issues a delete.
     machine_src = (src_dir / "machine.py").read_text()
+    select = next(n for n in ast.walk(ast.parse(machine_src))
+                  if isinstance(n, ast.FunctionDef) and n.name == "select_for_bean")
+    sent = [ast.unparse(n.args[0]) for n in ast.walk(select)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in writes]
+    assert len(sent) == 1 and sent[0].startswith("f'/api/profile-select/"), sent
     deletes = [n for n in ast.walk(ast.parse(machine_src))
                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                and n.func.attr == "delete"]

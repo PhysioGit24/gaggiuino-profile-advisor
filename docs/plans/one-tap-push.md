@@ -38,7 +38,7 @@ Files: `web.py`, `shots.py`, `tests/test_offline.py`
 Files: `machine.py`, `web.py`, `tests/test_integration.py`, `tests/test_offline.py`,
 `tests/mock_gaggiuino.py` (only if its status lacks `profileId`)
 
-- [ ] `machine.select_for_bean(host, data_dir, bean_name, source="", name="") -> dict` returns
+- [x] `machine.select_for_bean(host, data_dir, bean_name, source="", name="") -> dict` returns
   `{"status", "message"}`:
   - `family_on_machine(host, bean_name)`. With a profile `name`, pick the newest member with the
     same `structural_key` as its raw copy; without one, the selected member, else the newest.
@@ -51,17 +51,17 @@ Files: `machine.py`, `web.py`, `tests/test_integration.py`, `tests/test_offline.
     `failed`, "The machine didn't confirm the switch. Check its screen."
   - machine off or unreachable: `offline`, "The machine isn't answering, so it wasn't switched.
     Choose the coffee again when it's on." A cached profile list must not count as an answer.
-- [ ] `POST /api/active-coffee` saves the active coffee first, as now, then calls it with
+- [x] `POST /api/active-coffee` saves the active coffee first, as now, then calls it with
   `profile_name_for(name, roaster)` from the saved record, and adds its result as `machine`.
   A switch that fails never undoes or blocks the filing. Clearing the coffee sends nothing.
-- [ ] Page: the result shows as a status line on Today's coffee card ("Switching the
+- [x] Page: the result shows as a status line on Today's coffee card ("Switching the
   machine…" while waiting). On `needsPush` from "I'm brewing this" (library or generated),
   the push sheet opens with the recommended numbers, ready for one "Confirm push". From the
   picker the line adds "Open it in Coffees and tap Push."
-- [ ] Add `select_for_bean` to the sanctioned writers in
+- [x] Add `select_for_bean` to the sanctioned writers in
   `test_nothing_writes_to_the_machine_outside_push_profile`, saying why, and check in a test
   that it only ever POSTs to `/api/profile-select/`.
-- [ ] Tests over HTTP: switches; already on it sends no POST; not on the machine; two versions
+- [x] Tests over HTTP: switches; already on it sends no POST; not on the machine; two versions
   picks the one with the chosen phases; a shot running; machine off; clearing.
 
 ### 3. Check and document

@@ -114,6 +114,8 @@ _PAGE = """<!doctype html>
   .bean { display:flex; align-items:center; gap:4px 8px; flex-wrap:wrap; color:var(--muted); font-size:14px; }
   .bean b { color:var(--ink); }
   .bean button { color:var(--accent); margin-inline-start:auto; }
+  #beanMachine { flex-basis:100%; }
+  #beanMachine:empty { display:none; }
   .filed { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 
   /* while a shot runs */
@@ -370,6 +372,7 @@ _PAGE = """<!doctype html>
     <b id="beanName" dir="auto">No coffee selected</b>
     <span id="beanProfile" dir="auto"></span>
     <button id="changeBean">change</button>
+    <span id="beanMachine" role="status" dir="auto"></span>
   </div>
 </div>
 
@@ -1053,11 +1056,26 @@ $("addType").onclick = () => openForm({kind: "new"}, {});
 $("beanEdit").onclick = () => openForm({kind: "edit", file: shown.file}, formFields(shown));
 $("formBack").onclick = () => showView(parentView("form"));
 
-async function setActiveCoffee(id, name, profName, profSource) {
+let choice = 0;   // the machine can stall: only the last choice's reply is shown
+async function setActiveCoffee(id, name, profName, profSource, needsPush) {
   if (!id) return;
-  await fetch("/api/active-coffee", {method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({coffeeId:id, coffeeName:name||"", profileName:profName||"", profileSource:profSource||""})});
+  const mine = ++choice;
   sheet("beanSheet", false);
+  $("beanMachine").textContent = "Switching the machine…";
+  let d;
+  try {
+    d = await (await fetch("/api/active-coffee", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({coffeeId:id, coffeeName:name||"", profileName:profName||"", profileSource:profSource||""})})).json();
+  } catch (e) { d = {error: "No answer from the app. Check which profile the machine is on."}; }
+  if (mine !== choice) return;
+  const m = d.machine || {message: d.error || ""};
+  let said = m.message;
+  if (m.status === "needsPush") {
+    // Never over a sheet that is already open.
+    if (needsPush && !document.querySelector(".sheet.on")) needsPush();
+    else said += " Open it in Coffees and tap Push.";
+  }
+  $("beanMachine").textContent = said;
   refresh();
 }
 $("activeSetBtn").onclick = () => {
@@ -1111,7 +1129,15 @@ function renderRec(rec, curve) {
   if (p.name && !/not yet synced/.test(p.name)) btn.onclick = () => openPush(p.name, p.source, params);
   else btn.disabled = true;
   const bb = $("brewThisBtn");
-  if (bb) bb.onclick = () => { setActiveCoffee(lastSavedId, lastCoffeeName, p.name, p.source); showView("shot"); };
+  // The bean as it is now: by the time the machine answers, another may be on screen.
+  const brew = (name, source) => {
+    const bean = {id: lastSavedId, name: lastCoffeeName, roaster: lastCoffeeRoaster};
+    setActiveCoffee(bean.id, bean.name, name, source,
+                    btn.disabled && source !== "generated" ? null
+                      : () => openPush(name, source, params, bean));
+    showView("shot");
+  };
+  if (bb) bb.onclick = () => brew(p.name, p.source);
 
   if (!g) return;
   const show = which => {
@@ -1124,8 +1150,7 @@ function renderRec(rec, curve) {
   $("tabGen").onclick = () => show("gen");
   $("pushGenBtn").onclick = () => openPush(g.profile.name, "generated", params);
   const gb = $("brewGenBtn");
-  if (gb) gb.onclick = () => {
-    setActiveCoffee(lastSavedId, lastCoffeeName, g.profile.name, "generated"); showView("shot"); };
+  if (gb) gb.onclick = () => brew(g.profile.name, "generated");
 }
 
 // The generated pane. Every phase shows what it does and why it's there —
@@ -1298,6 +1323,7 @@ $("modalConfirm").onclick = async () => {
     dir="auto">${esc(said)}</pre>`;
   // Pushing the change is deciding. File the shot it came from.
   if (ok && shot) markHandled(shot);
+  if (ok) $("beanMachine").textContent = "";   // "isn't on the machine yet" is over
   refresh();
   loadMachineProfiles();   // the machine's profile list just changed
 };
@@ -2814,7 +2840,14 @@ class _Handler(BaseHTTPRequestHandler):
             body.get("profileName", ""),
             body.get("profileSource", ""),
         )
-        self._send_json({"activeCoffee": state})
+        reply = {"activeCoffee": state}
+        record = store.load_by_shot_id(self.data_dir, state["coffeeId"])
+        if record:
+            reply["machine"] = machine.select_for_bean(
+                self.machine_host, self.data_dir,
+                machine.profile_name_for(record.get("name", ""), record.get("roaster", "")),
+                state["profileSource"], state["profileName"])
+        self._send_json(reply)
 
     def _handle_shot_verdict(self):
         """Save "better / same / worse than the last one". Null clears it."""
