@@ -38,6 +38,7 @@ def test_push_imports_renamed_and_param_adjusted_then_replaces():
 
     res = machine.push_profile(host, "community", normalized, raw, "Ky Kebero · Tsuk", params)
     assert res["status"] == "pushed", res
+    assert res["message"] == f"Imported and selected 'Ky Kebero · Tsuk' on {host}.", res
 
     state = httpx.get(f"http://{host}/_sim/state").json()
     named = [p for p in state["profiles"] if p["name"] == "Ky Kebero · Tsuk"]

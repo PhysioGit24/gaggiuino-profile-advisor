@@ -132,7 +132,7 @@ def test_taste_steers_the_recipe_when_timing_is_already_right():
     hot = diagnose.diagnose({**on_target, "notes": "sour"}, BLOOMING, target_yield_grams=45.0)
     assert hot["change"] == "recipe_hotter"
     cool = diagnose.diagnose({**on_target, "notes": "bitter"}, BLOOMING, target_yield_grams=45.0)
-    assert cool["change"] == "recipe_cooler"
+    assert cool["change"] == "recipe_shorter"    # 45 g of 18 is 1:2.5, so ratio first
 
 
 def test_without_taste_notes_it_says_so_instead_of_guessing():
@@ -212,7 +212,7 @@ def test_only_recipe_verdicts_get_pushable_parameters():
     assert hot["suggested"]["from"]["temperature"] == 93.0
 
     cool = diagnose.diagnose({**on_target, "notes": "bitter", "settings": {"targetYieldGrams": 36}},
-                             BLOOMING, target_yield_grams=45.0)
+                             BLOOMING)
     assert cool["suggested"]["temperature"] == 92.0
 
     thin = diagnose.diagnose({**on_target, "notes": "thin"}, BLOOMING, target_yield_grams=45.0)
@@ -512,7 +512,7 @@ def test_thin_and_bitter_together_means_less_water():
     on = diagnose.diagnose({**_on_target(), "notes": "thin and harsh"}, BLOOMING, target_yield_grams=45.0)
     assert on["change"] == "recipe_shorter", on["headline"]
     assert on["suggested"]["yieldGrams"] < on["facts"]["yieldGrams"]
-    for note, change in (("bitter", "recipe_cooler"), ("thin", "recipe_shorter")):
+    for note, change in (("bitter", "recipe_shorter"), ("thin", "recipe_shorter")):
         d = diagnose.diagnose({**_on_target(), "notes": note}, BLOOMING, target_yield_grams=45.0)
         assert d["change"] == change, (note, d["headline"])
 
@@ -522,7 +522,7 @@ def test_a_shorter_shot_never_raises_the_target():
         shot = {**_on_target(), "notes": "thin"}
         if target:
             shot["settings"] = {"targetYieldGrams": target}
-        d = diagnose.diagnose(shot, BLOOMING, target_yield_grams=45.0)
+        d = diagnose.diagnose(shot, BLOOMING)
         assert d["change"] == "recipe_shorter", d["headline"]
         return d["facts"], d["suggested"]
 
@@ -554,6 +554,14 @@ def test_bitter_shortens_the_ratio_first_and_cools_only_when_it_is_short():
         assert "Bitter at an already short ratio, so it's temperature." in short["evidence"]
         assert not short["secondary"]
     assert "Target was 1:2 (40g)." in judged(40, {"preferredDoseGrams": 20})["evidence"][0]
+    # The button must never read "1:2 → 1:2": short is judged as the screen rounds it.
+    assert judged(37)["suggested"]["yieldGrams"] == 36
+    assert judged(36.5)["change"] == "recipe_cooler"
+    assert judged(37.1, {"preferredDoseGrams": 18.3})["change"] == "recipe_cooler"
+    # Without a passed-in target, the shot's own beats the profile's.
+    own = diagnose.diagnose({**_on_target(), "settings": {"targetYieldGrams": 40}},
+                            {**BLOOMING, "globalStopConditions": {"weight": 36}})
+    assert "Target was 1:2.2 (40g)." in own["evidence"][0], own["evidence"]
     # Thin has no floor.
     assert judged(36, notes="thin and bitter")["suggested"]["yieldGrams"] == 32.4
 

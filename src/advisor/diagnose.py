@@ -451,7 +451,9 @@ def diagnose(
     coffee = coffee or {}
     # The bean's dose, not the profile author's: every ratio below is against it.
     facts["doseGrams"] = coffee.get("preferredDoseGrams") or engine.DEFAULT_DOSE_GRAMS
-    target = target_yield_grams or facts["authoredYieldGrams"]
+    target = (target_yield_grams or (shot.get("settings") or {}).get("targetYieldGrams")
+              or facts["authoredYieldGrams"])
+    facts["targetGrams"] = target
     days = _days_off_roast(coffee)
     th = thresholds(data_dir)
     curve = facts["curve"]
@@ -649,8 +651,8 @@ def diagnose(
              "out the bitter end of the shot."],
         )
     if "bitter" in taste:
-        base = _shorter_base(shot, facts)
-        if base - _shorter_yield(base, facts, taste) >= 0.5:
+        base = _shorter_base(facts)
+        if round(base / facts["doseGrams"], 1) > 2:    # as the screen shows it
             return result(
                 "recipe_shorter",
                 f"{lead} — try a shorter ratio.",
@@ -833,10 +835,10 @@ TEMPERATURE_STEP_C = 1.0
 SHORTER_RATIO_FACTOR = 0.9
 
 
-def _shorter_base(shot: dict[str, Any], facts: dict[str, Any]) -> float:
+def _shorter_base(facts: dict[str, Any]) -> float:
     """What a shorter shot is shorter than: the poured yield, or the target if less."""
     # A shot that ran past its target must not raise it.
-    target = (shot.get("settings") or {}).get("targetYieldGrams") or facts.get("authoredYieldGrams")
+    target = facts.get("targetGrams")
     return min(facts["yieldGrams"], target) if target else facts["yieldGrams"]
 
 
@@ -869,5 +871,5 @@ def _suggested_params(change: str | None, shot: dict[str, Any], facts: dict[str,
     # recipe_shorter: pull the same dose to less water.
     if not facts.get("yieldGrams"):
         return None
-    base = _shorter_base(shot, facts)
+    base = _shorter_base(facts)
     return {"yieldGrams": _shorter_yield(base, facts, taste), "from": {"yieldGrams": base}}

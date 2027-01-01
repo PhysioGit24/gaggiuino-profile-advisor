@@ -769,7 +769,7 @@ def push_profile(
             ),
         }
 
-    body, summary = build_push_body(raw, new_name, params)
+    body, _ = build_push_body(raw, new_name, params)
 
     # Bounds-check the FINAL body, every number in it, before sending anything.
     ok, msg = check(normalized, body)
@@ -837,7 +837,6 @@ def push_profile(
                     failed.append(str(pid))
 
         note = " (replaced the previous one)" if deleted else ""
-        detail = f" [{summary}]" if summary and summary != "no parameter changes" else ""
         warn = ""
         if failed:
             # Say it. A silently failed delete is how two profiles ended up with
@@ -847,11 +846,11 @@ def push_profile(
                     "or run `recommend profiles --dedupe`.")
         if selected:
             return {"status": "pushed",
-                    "message": f"Imported and selected '{new_name}' on {host}{note}.{detail}{warn}"}
+                    "message": f"Imported and selected '{new_name}' on {host}{note}.{warn}"}
         return {
             "status": "pushed",
             "message": (
-                f"Imported '{new_name}' on {host}{note}.{detail} Couldn't auto-select it — "
+                f"Imported '{new_name}' on {host}{note}. Couldn't auto-select it — "
                 f"select it on the machine touchscreen.{warn}"
             ),
         }

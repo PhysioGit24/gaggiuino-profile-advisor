@@ -2299,6 +2299,14 @@ def test_the_coffee_screens_are_wired_up():
     assert "bag.fields = await readBag(bag)" in page and "Promise.all" not in page
 
 
+def test_an_untouched_push_sheet_keeps_its_opening_yield():
+    from advisor import web
+
+    for line in ("const same = r === boxRatio(recommendedParams) && dose === (recommendedParams.doseGrams ?? null);",
+                 "yieldGrams: same ? recommendedParams.yieldGrams ?? null"):
+        assert line in web._PAGE, line
+
+
 def test_the_page_shows_what_gemini_read_in_a_taste_note():
     from advisor import web
 

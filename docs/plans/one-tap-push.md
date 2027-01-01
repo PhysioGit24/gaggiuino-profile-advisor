@@ -85,7 +85,7 @@ Files: `diagnose.py`, `tests/test_diagnose.py`, `docs/SPEC.md` 3.0, `docs/resear
 
 - [x] Base = the smaller of poured yield and target (as `recipe_shorter` has it). On a
   normally timed shot tasting bitter, without thin: new yield = the larger of 0.9 x base and
-  2 x dose. At least 0.5 g under base: `recipe_shorter` with that yield, evidence "Bitter
+  2 x dose. Base ratio, to 1 decimal as shown, above 2: `recipe_shorter` with that yield, evidence "Bitter
   usually goes with a longer ratio, so shorten it before touching the temperature.",
   secondary "If it's still bitter next time, drop the temperature 1°C.". Otherwise
   `recipe_cooler`, evidence "Bitter at an already short ratio, so it's temperature.", no
