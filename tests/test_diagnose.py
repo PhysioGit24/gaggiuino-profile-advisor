@@ -523,6 +523,16 @@ def test_thin_and_bitter_does_not_outrank_the_curve():
         assert d["change"] == change, d["headline"]
 
 
+def test_a_stored_reading_counts_only_for_its_note_and_after_the_word_list():
+    read = {"note": "kind of lemon juice", "tastes": ["sour"]}
+    shot = {**_on_target(), "notes": "kind of lemon juice", "tasteRead": read}
+    assert diagnose.taste_of(shot) == {"sour"}
+    assert diagnose.diagnose(shot, BLOOMING, target_yield_grams=45.0)["change"] == "recipe_hotter"
+    for note in ("like aspirin", None):
+        assert diagnose.taste_of({**shot, "notes": note}) == set()
+    assert diagnose.taste_of({**shot, "notes": "bitter", "tasteRead": {**read, "note": "bitter"}}) == {"bitter"}
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

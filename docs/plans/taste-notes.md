@@ -102,18 +102,18 @@ Files: `diagnose.py`, `shots.py`, `web.py`, `tests/test_diagnose.py`, `tests/tes
 
 New optional field on a shot: `tasteRead` = `{"note": str, "tastes": [str]}`.
 
-- [ ] `diagnose.taste_of(shot) -> set[str]`: the word list's answer if it has one, else
+- [x] `diagnose.taste_of(shot) -> set[str]`: the word list's answer if it has one, else
   `tasteRead["tastes"]` if `tasteRead["note"]` equals the current note, else empty.
   `diagnose()` uses it instead of calling `taste_from_notes` directly.
-- [ ] `_handle_shot_rate`: save the note first, as now. Then, if the word list finds nothing,
+- [x] `_handle_shot_rate`: save the note first, as now. Then, if the word list finds nothing,
   no reading matches this note and `can_read_notes()`, call `read_taste_note`, save
   `tasteRead` and diagnose the record that save returns. An empty answer is saved too, so
   the same note is never sent twice. Hold no lock during the call.
-- [ ] Any failure: the note stays saved, the normal diagnosis is returned, and the reply
+- [x] Any failure: the note stays saved, the normal diagnosis is returned, and the reply
   carries `"tasteError": "Saved. Gemini couldn't read the note just now, so this advice
   doesn't use it. Save again to retry."`. Log only the exception's type.
-- [ ] `shot_summary` includes `tasteRead`.
-- [ ] Tests: a reading of `["sour"]` on an on-time shot gives `recipe_hotter`; "sour" in the
+- [x] `shot_summary` includes `tasteRead`.
+- [x] Tests: a reading of `["sour"]` on an on-time shot gives `recipe_hotter`; "sour" in the
   note never calls Gemini; no key never calls it; saving twice calls once; editing the note
   ignores the old reading; a failure keeps the note; clearing the note uses no reading.
 

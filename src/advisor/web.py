@@ -2587,9 +2587,23 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "No shot with that timestamp."}, status=404)
             return
 
+        reply, note = {}, shot.get("notes")
+        if (note and not diagnose.taste_from_notes(note)
+                and (shot.get("tasteRead") or {}).get("note") != note
+                and vision.can_read_notes()):
+            read = {}
+            try:
+                read["tasteRead"] = {"note": note, "tastes": vision.read_taste_note(note)}
+            except Exception as exc:
+                log.warning("Couldn't read a taste note: %s", type(exc).__name__)
+                reply["tasteError"] = ("Saved. Gemini couldn't read the note just now, so this "
+                                       "advice doesn't use it. Save again to retry.")
+            # The shot may have been edited while Gemini was thinking.
+            shot = shots.annotate_shot(self.data_dir, ts, **read) or shot
+
         result = diagnose.for_shot(self.data_dir, shot)
         shots.annotate_shot(self.data_dir, ts, diagnosis=diagnose.stored(result))
-        self._send_json({"diagnosis": result})
+        self._send_json({**reply, "diagnosis": result})
 
     def _prefs_payload(self) -> dict:
         current = prefs.load(self.data_dir)

@@ -159,6 +159,15 @@ def taste_from_notes(notes: str | None) -> set[str]:
             if any(not m.group(1) for m in pattern.finditer(text))}
 
 
+def taste_of(shot: dict[str, Any]) -> set[str]:
+    """The word list's answer, else Gemini's stored reading of this same note."""
+    found = taste_from_notes(shot.get("notes"))
+    read = shot.get("tasteRead") or {}
+    if not found and read.get("note") == shot.get("notes"):
+        return set(read.get("tastes") or [])
+    return found
+
+
 def derive_flow(trace: dict[str, Any], smooth: int = 5) -> list[float | None]:
     """Reconstruct output flow (g/s) by differentiating the weight curve.
 
@@ -433,7 +442,7 @@ def diagnose(
     and a bag two months old explains an astringency the grinder can't fix.
     """
     facts = summarize(shot, profile)
-    taste = taste_from_notes(shot.get("notes"))
+    taste = taste_of(shot)
     history = history or []
     coffee = coffee or {}
     target = target_yield_grams or facts["authoredYieldGrams"]
