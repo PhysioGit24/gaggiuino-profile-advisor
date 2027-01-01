@@ -2429,7 +2429,7 @@ def test_a_taste_note_is_read_as_labels_and_only_the_note_is_sent():
         assert vision.can_read_notes() is True
         assert vision.read_taste_note("like rain water" + "z" * 600) == ["thin"]
     ((url, sent),) = calls
-    assert url.endswith(f"/{vision._DEFAULT_MODEL['gemini']}:generateContent")
+    assert url.endswith(f"/{vision._GEMINI_LIGHTER}:generateContent")
     assert sent["timeout"] == 10.0
     (content,) = sent["json"]["contents"]
     assert content["parts"] == [{"text": vision._NOTE_PROMPT},
@@ -2440,7 +2440,7 @@ def test_a_taste_note_is_read_as_labels_and_only_the_note_is_sent():
         "sour", "bitter", "astringent", "thin", "flat", "stale", "good"]
     with _gemini(body=_answer('{"tastes": []}'), GAGGIUINO_VISION_MODEL="mine") as calls:
         assert vision.read_taste_note("hmm") == []
-    assert "/mine:generateContent" in calls[0][0]
+    assert f"/{vision._GEMINI_LIGHTER}:generateContent" in calls[0][0]
     with _gemini(GEMINI_API_KEY=None):
         assert vision.can_read_notes() is False
 
