@@ -70,3 +70,44 @@ Files: `machine.py`, `web.py`, `tests/test_integration.py`, `tests/test_offline.
 - [x] README, SPEC (routes, push sheet), `machine.py` docstring, and the safety section of
   CLAUDE.md: choosing a coffee selects an existing profile, everything else still confirms.
 - [x] Code review, fixes, pull request.
+
+## Added 1 Jan 2027: bitter means a shorter ratio, and the app speaks in ratios
+
+Eshed: bitterness usually goes with longer ratios, so the advice should shorten the ratio; and
+say "ratio" instead of "in and out". Reading chosen: shorten first, and go cooler only when the
+ratio is already short. Basis: craft guides (Pete Licata's compass: smaller ratio for bitter).
+
+Dose everywhere below = the bean's `preferredDoseGrams`, else `engine.DEFAULT_DOSE_GRAMS` (18).
+Not the profile author's dose in `settings.doseGrams`. Ratio = yield / dose, written "1:2.2".
+
+### 4. Bitter: ratio first, temperature second
+Files: `diagnose.py`, `tests/test_diagnose.py`, `docs/SPEC.md` 3.0, `docs/research-sources.md`
+
+- [ ] Base = the smaller of poured yield and target (as `recipe_shorter` has it). On a
+  normally timed shot tasting bitter, without thin: new yield = the larger of 0.9 x base and
+  2 x dose. At least 0.5 g under base: `recipe_shorter` with that yield, evidence "Bitter
+  usually goes with a longer ratio, so shorten it before touching the temperature.",
+  secondary "If it's still bitter next time, drop the temperature 1°C.". Otherwise
+  `recipe_cooler`, evidence "Bitter at an already short ratio, so it's temperature.", no
+  secondary. Thin, and thin with bitter, keep 0.9 x base with no floor.
+- [ ] Tests: 40 g target, 18 g dose, "bitter, a little ashy": shorter, 40 to 36 g. 36 g target:
+  cooler. A bean with a 20 g dose and 40 g target: cooler. Sour, astringent, fast, slow
+  and channeling answers unchanged.
+- [ ] `_timing_line`: "1:2.2 (40.2g) in 31.6s, ... Target was 1:2.2 (40g)."
+
+### 5. Ratios on screen
+Files: `web.py`, `machine.py`, `tests/test_offline.py`
+
+- [ ] One page helper turns a yield and dose into "1:2.2" (1 decimal, trailing ".0" dropped).
+- [ ] Push sheet rows: "91 °C, was 92" and "Ratio 1:2, was 1:2.2". No "g in" or "g out" rows.
+- [ ] Fix button: "Push 1:2.2 → 1:2". Recommendation: drop the in/out chip, keep the ratio chip.
+- [ ] `push_lines`: instead of "Sends 18g in, 36g out", end with "18 g dose, stops at 36 g in the
+  cup." for every action that has both numbers, so what is sent is still on screen; a
+  temperature that isn't in the changes stays named. Leave the dose and yield lines out of the
+  changes when a ratio line is there.
+- [ ] "Change the numbers": Temperature, Ratio ("1:" and a number, up to 2 decimals) and Dose.
+  Yield = ratio x dose to the nearest 0.5 g. An untouched sheet sends exactly the numbers it
+  was opened with. Range checks still run on the resulting yield.
+- [ ] Weights measured on the scale (the ring, the live shot, the curve, the "yield g" box)
+  stay in grams.
+- [ ] Phone check, docs (README, SPEC), review, PR 9 updated.
