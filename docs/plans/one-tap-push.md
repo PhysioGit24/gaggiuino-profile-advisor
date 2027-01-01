@@ -69,4 +69,4 @@ Files: `machine.py`, `web.py`, `tests/test_integration.py`, `tests/test_offline.
   "I'm brewing this" for a coffee already on the machine and for a new one.
 - [x] README, SPEC (routes, push sheet), `machine.py` docstring, and the safety section of
   CLAUDE.md: choosing a coffee selects an existing profile, everything else still confirms.
-- [ ] Code review, fixes, pull request.
+- [x] Code review, fixes, pull request.
