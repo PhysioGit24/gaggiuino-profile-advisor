@@ -905,6 +905,55 @@ def test_the_watcher_is_idle_only_when_nothing_is_happening():
     assert not w.idle(), "an old sample says nothing about now"
 
 
+def _restart(httpd):
+    """The machine is turned off and on: its upTime starts again."""
+    httpd.state.script = [{**mock_gaggiuino._IDLE, "upTime": "3"}]
+    httpd.state.script_i = 0
+
+
+def test_only_a_restart_a_long_drop_or_a_new_address_is_a_new_connection():
+    w = capture.Watcher(pathlib.Path(tempfile.mkdtemp()), "a")
+
+    def seen(up, now, host="a"):
+        w._count_connection(host, {} if up is None else {"upTime": up}, now)
+        w._seen = now
+        return w.connections
+
+    assert seen("100", 1.0) == 1, "the first"
+    assert seen("130", 31.0) == 1, "a brief drop, upTime still rising"
+    assert seen(None, 32.0) == 1 and seen("junk", 33.0) == 1
+    assert seen("5", 40.0) == 2, "restarted, however brief the drop"
+    assert seen("200", 40.0 + capture.RECONNECT_S) == 3, "a long drop"
+    assert seen("201", 101.0, host="b") == 4, "another address"
+
+
+def test_brief_drops_do_not_restart_the_tries_on_an_unreadable_card():
+    httpd, host, data_dir, _ = _card_of(1)
+    httpd.state.card_reads_left = 0
+    with _auto_import(host, data_dir) as (watcher, _):
+        fetch, drop = watcher._fetch, threading.Event()
+
+        def flaky():
+            if drop.is_set():
+                drop.clear()
+                raise httpx.ConnectError("stalled")
+            return fetch()
+
+        watcher._fetch = flaky
+
+        def tried():  # a drop mid-check only cuts it short: count the shot reads
+            return _card_reads(httpd).count("/api/shots/1")
+
+        for n in (1, 2, 3):
+            _until(lambda: tried() >= n)
+            drop.set()
+            _until(lambda: not drop.is_set() and watcher.snapshot()["online"])
+        time.sleep(1.5)                                   # past the pause between reads
+        assert tried() == 3, "a brief drop reset the count"
+        _restart(httpd)                                            # a new event
+        _until(lambda: tried() == 6)
+
+
 def test_an_unreadable_card_warns_capture_carries_on_and_it_clears_on_reconnect():
     httpd, host, data_dir, _ = _card_of(1)
     httpd.state.card_reads_left = 0
@@ -919,7 +968,7 @@ def test_an_unreadable_card_warns_capture_carries_on_and_it_clears_on_reconnect(
             _until(lambda: shots.list_shots(data_dir))
             assert auto.warning(), "cleared without a check that worked"
             httpd.state.card_reads_left = None
-            watcher.set_host(host)                            # offline, then back
+            _restart(httpd)
             _until(lambda: _imported(data_dir) == [1])
             _until(lambda: auto.warning() is None)
     finally:
@@ -1010,7 +1059,7 @@ def test_a_card_that_stops_saving_warns_until_the_newest_opens_again():
         _until(lambda: len(_card_reads(httpd)) == 6)          # three tries
         _opened(httpd)
         httpd.state.card_reads_left = None
-        watcher.set_host(host)
+        _restart(httpd)
         _until(lambda: auto.warning() is None)
         time.sleep(0.3)
         assert _opened(httpd) == [2], "exactly one shot read"

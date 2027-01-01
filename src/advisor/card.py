@@ -49,7 +49,7 @@ MATCH_SLACK_S = 30.0
 # A machine that never got the time reports 1970. Such a shot can't be placed.
 EARLIEST = datetime(2025, 1, 1, tzinfo=clock.LOCAL).timestamp()
 # Automatic checks: how long the machine must sit idle first, the least gap
-# between two, and how many failures before waiting for a reconnect.
+# between two, and how many failures before waiting for a new connection or shot.
 SETTLE_S = 60.0
 MIN_GAP_S = 600.0
 MAX_TRIES = 3
@@ -325,8 +325,9 @@ def check_new(host: str, data_dir: pathlib.Path, may_read: Callable[[], bool]) -
 
 
 class AutoImport:
-    """Runs check_new by itself: at start, after each reconnect and after each
-    shot live capture saves, once the machine has sat idle for a while."""
+    """Runs check_new by itself: at start, after each new connection (see
+    Watcher.connections) and after each shot live capture saves, once the machine
+    has sat idle for a while."""
 
     def __init__(self, watcher: "capture.Watcher", settle_s: float = SETTLE_S,
                  min_gap_s: float = MIN_GAP_S, tick_s: float = 1.0) -> None:
