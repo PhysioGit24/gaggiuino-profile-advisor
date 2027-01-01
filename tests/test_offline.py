@@ -906,7 +906,7 @@ def test_the_push_sheet_needs_no_typing():
     fix = js[js.index("function applyFix("):js.index("async function assignShot(")]
     # All three numbers, from the suggestion first and then from what the shot ran on.
     for part in ("sug.temperature || s.targetTemperatureC", "targetYieldGrams || s.yieldGrams || s.finalWeightGrams",
-                 "sug.yieldGrams ||", "Math.round(", f"preferredDoseGrams) || {engine.DEFAULT_DOSE_GRAMS:g}"):
+                 "sug.yieldGrams ||", "Math.round(", "(sug.from || {}).yieldGrams || (s.settings", f"preferredDoseGrams) || {engine.DEFAULT_DOSE_GRAMS:g}"):
         assert part in fix, part
     push = js[js.index('id="pushSheet"'):js.index("<script>")]
     order = [push.index(m) for m in ('id="pushNums"', 'id="modalWillDo"', 'id="modalChanges"',
@@ -1781,7 +1781,8 @@ def test_the_push_preview_says_replace_or_new_version():
     assert machine.push_lines(same)[0].endswith("Sends 93°C, 18g in, 36g out.")
     new = {**prepared, "summary": "temp 93→93°C · yield 36→38g",
            "plan": {**plan, "action": "create"}}
-    assert machine.push_lines(new)[1] == ["temp 93°C", "yield 36→38g"]
+    # A new profile has nothing on the machine to differ from: the numbers above say it all.
+    assert machine.push_lines(new) == ("Adds 'Bean' to m and selects it.", [])
     prepared["plan"] = {**plan, "action": "newVersion", "name": "Bean v2", "replaceIds": []}
     said = machine.describe_push(prepared)
     assert "Creates 'Bean v2'" in said and "Both stay on the machine" in said

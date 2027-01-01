@@ -207,7 +207,8 @@ def fetch_profile_body(host: str, profile_id, client: "httpx.Client | None" = No
         return None
 
 
-def family_on_machine(host: str, base_name: str, data_dir: pathlib.Path | None = None) -> list[dict]:
+def family_on_machine(host: str, base_name: str, data_dir: pathlib.Path | None = None,
+                      profiles: list[dict] | None = None) -> list[dict]:
     """Every version of `base_name` on the machine, oldest version first.
 
     Each entry: {"id", "name", "version", "selected", "body"}. `body` is None when
@@ -216,7 +217,7 @@ def family_on_machine(host: str, base_name: str, data_dir: pathlib.Path | None =
     """
     base = split_version(base_name)[0]
     out = []
-    for p in list_profiles(host, data_dir):
+    for p in list_profiles(host, data_dir) if profiles is None else profiles:
         pbase, version = split_version(p["name"])
         if pbase != base:
             continue
@@ -437,15 +438,24 @@ def select_for_bean(host: str, data_dir: pathlib.Path, bean_name: str,
     sent = False
     try:
         with _SELECT_LOCK, httpx.Client(base_url=f"http://{host}", timeout=_TIMEOUT) as client:
-            # Read first: list_profiles would answer from its cache.
             now = read(client)
-            family = family_on_machine(host, bean_name, data_dir)
+            # No data_dir: a cached list must never decide what gets selected.
+            profiles = list_profiles(host)
+            if not profiles:
+                raise ValueError("no profile list")
+            family = family_on_machine(host, bean_name, profiles=profiles)
+            missing = f"'{bean_name}' isn't on the machine yet."
+            if family:
+                missing = f"This profile for {missing}"
             raw = load_raw_profile(data_dir, source, name) if name else None
             if raw:
+                unread = any(e["body"] is None for e in family)
                 family = [e for e in family
                           if e["body"] and structural_key(e["body"]) == structural_key(raw)]
+                if unread and not family:
+                    raise ValueError("a version couldn't be read")
             if not family:
-                return said("needsPush", f"'{bean_name}' isn't on the machine yet.")
+                return said("needsPush", missing)
             chosen = None if raw else next((e for e in family if e["selected"]), None)
             target = chosen or family[-1]
             pid = str(target["id"])
@@ -673,30 +683,27 @@ def describe_push(prepared: dict) -> str:
 def push_lines(prepared: dict) -> tuple[str, list[str]]:
     """`describe_push` for a screen: the action in a sentence, then each change once.
 
-    Over a profile already there, the changes are against the machine's copy;
-    for a new one they are the numbers baked into the library's.
+    Changes are against the machine's copy. A new profile has none: the numbers
+    being sent are shown above.
     """
     plan = prepared["plan"]
     if not prepared["boundsOk"] or plan is None:
         return describe_push(prepared), []
     host, name = prepared["host"], plan["name"]
     if plan["action"] == "create":
-        # "temp 93→93°C" is a number being sent, not a change: say it once.
-        changes = [re.sub(r"(\S+)→\1(?=[°g])", r"\1", c) for c in prepared["summary"].split(" · ")]
-        action = f"Adds '{name}' to {host} and selects it."
-    else:
-        changes = plan["diff"]["structural"] + plan["diff"]["params"]
-        action = (f"Replaces '{name}' on {host} and selects it." if plan["action"] == "replace" else
-                  f"Adds '{name}' to {host} beside '{plan['family'][-1]['name']}' and selects it.")
-        # The diff names only what differs: say the rest of what goes, once.
-        params = prepared.get("params") or {}
-        rest = [f"{_fmt(params[key])}{unit}" for word, key, unit in (
-                    ("temp ", "temperature", "°C"), ("dose ", "doseGrams", "g in"),
-                    ("yield ", "yieldGrams", "g out"))
-                if params.get(key) is not None
-                and not any(c.startswith(word) for c in plan["diff"]["params"])]
-        if rest:
-            action += f" Sends {', '.join(rest)}."
+        return f"Adds '{name}' to {host} and selects it.", []
+    changes = plan["diff"]["structural"] + plan["diff"]["params"]
+    action = (f"Replaces '{name}' on {host} and selects it." if plan["action"] == "replace" else
+              f"Adds '{name}' to {host} beside '{plan['family'][-1]['name']}' and selects it.")
+    # The diff names only what differs: say the rest of what goes, once.
+    params = prepared.get("params") or {}
+    rest = [f"{_fmt(params[key])}{unit}" for word, key, unit in (
+                ("temp ", "temperature", "°C"), ("dose ", "doseGrams", "g in"),
+                ("yield ", "yieldGrams", "g out"))
+            if params.get(key) is not None
+            and not any(c.startswith(word) for c in plan["diff"]["params"])]
+    if rest:
+        action += f" Sends {', '.join(rest)}."
     return action, changes or ["no measurable change"]
 
 

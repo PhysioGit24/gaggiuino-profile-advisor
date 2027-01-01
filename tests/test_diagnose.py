@@ -516,6 +516,23 @@ def test_thin_and_bitter_together_means_less_water():
         assert d["change"] == change, (note, d["headline"])
 
 
+def test_a_shorter_shot_never_raises_the_target():
+    def suggested(target):
+        shot = {**_on_target(), "notes": "thin"}
+        if target:
+            shot["settings"] = {"targetYieldGrams": target}
+        d = diagnose.diagnose(shot, BLOOMING, target_yield_grams=45.0)
+        assert d["change"] == "recipe_shorter", d["headline"]
+        return d["facts"], d["suggested"]
+
+    facts, _ = suggested(None)
+    poured, authored = facts["yieldGrams"], facts["authoredYieldGrams"]
+    for target in (poured - 6, poured + 6, None):
+        _, s = suggested(target)
+        base = min(poured, target or authored or poured)
+        assert s == {"yieldGrams": round(base * 0.9, 1), "from": {"yieldGrams": base}}, (target, s)
+
+
 def test_thin_and_bitter_does_not_outrank_the_curve():
     for shot, change in ((_gusher(), "grind_finer"), (_choked(), "grind_coarser"),
                          (_channeling(), "distribution")):

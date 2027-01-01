@@ -2076,7 +2076,7 @@ function applyFix(s) {
   // The bean's full name, so the fix replaces its profile instead of adding one
   // that has lost the roaster.
   const c = savedCoffees.find(x => x.id === s.coffeeId);
-  const had = (s.settings || {}).targetYieldGrams || s.yieldGrams || s.finalWeightGrams;
+  const had = (sug.from || {}).yieldGrams || (s.settings || {}).targetYieldGrams || s.yieldGrams || s.finalWeightGrams;
   const grams = g => Math.round(g) || null;
   // All three, so nothing is typed and only the suggested one changes. 18 is
   // engine.DEFAULT_DOSE_GRAMS.

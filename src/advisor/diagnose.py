@@ -841,6 +841,10 @@ def _suggested_params(change: str | None, shot: dict[str, Any],
     yield_g = facts.get("yieldGrams")
     if not yield_g:
         return None
+    # A shot that ran past its target must not raise it.
+    target = (shot.get("settings") or {}).get("targetYieldGrams") or facts.get("authoredYieldGrams")
+    if target:
+        yield_g = min(yield_g, target)
     return {
         "yieldGrams": round(yield_g * SHORTER_RATIO_FACTOR, 1),
         "from": {"yieldGrams": yield_g},

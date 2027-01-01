@@ -257,7 +257,7 @@ def test_choosing_a_coffee_switches_the_machine_to_the_chosen_version():
         assert httpd.state.selected_id == ids[second]
         # Other phases than any version on the machine: it needs pushing.
         assert choose("other", "stock") == {
-            "status": "needsPush", "message": f"'{first}' isn't on the machine yet."}
+            "status": "needsPush", "message": f"This profile for '{first}' isn't on the machine yet."}
         assert len(posts()) == 3
 
 
@@ -265,7 +265,8 @@ def test_choosing_a_coffee_sends_nothing_when_it_should_not():
     with _chooser() as (choose, posts, httpd, handler, ids):
         assert choose(coffee="") is None, "clearing"
         httpd.state.profiles = [p for p in httpd.state.profiles if "Hill" not in p["name"]]
-        assert choose()["status"] == "needsPush"
+        assert choose() == {"status": "needsPush",
+                            "message": "'Invented Hill · Nobody' isn't on the machine yet."}
         assert posts() == []
     with _chooser() as (choose, posts, httpd, handler, ids):
         for flag in ("brewActive", "brewSwitchState"):
@@ -278,6 +279,35 @@ def test_choosing_a_coffee_sends_nothing_when_it_should_not():
         handler.machine_host = "127.0.0.1:9"
         assert choose()["status"] == "offline", "a cached list is not an answer"
         assert len(posts()) == 1
+
+
+def test_choosing_a_coffee_never_acts_on_what_it_could_not_read():
+    def failing(httpd, prefix):
+        class Flaky(httpd.RequestHandlerClass):
+            def do_GET(self):
+                if self.path.startswith(prefix):
+                    self._json({"error": "timed out"}, status=500)
+                else:
+                    super().do_GET()
+
+        httpd.RequestHandlerClass = Flaky
+
+    # Status answers, the list doesn't, and an earlier list is cached.
+    with _chooser() as (choose, posts, httpd, handler, ids):
+        assert machine.list_profiles(handler.machine_host, handler.data_dir)
+        failing(httpd, "/api/profiles/all")
+        assert choose()["status"] == "offline"
+        assert posts() == []
+    # A version that wouldn't give up its body may be the one chosen.
+    with _chooser() as (choose, posts, httpd, _, ids):
+        failing(httpd, "/api/profile/")
+        assert choose("flat", "community")["status"] == "offline"
+        assert posts() == []
+    # The shot starts after the first status read.
+    with _chooser() as (choose, posts, httpd, _, ids):
+        httpd.state.script = [{"profileId": "1"}, {"profileId": "1", "brewActive": True}]
+        assert choose()["status"] == "busy"
+        assert posts() == []
 
 
 def test_a_switch_the_machine_never_confirms_is_reported():
