@@ -1594,7 +1594,7 @@ function renderShots(shots) {
   $("olderBtn").style.display = !noOlder && (shots.length >= 10 || older.length) ? "" : "none";
   const sig = JSON.stringify([[...handled].length, days, savedCoffees.map(c => c.id), all.map(s =>
     [s.timestamp, s.rating, s.notes, s.grindSetting, s.yieldGrams, s.profileName,
-     s.grindSource, s.verdict, s.comparedTo, s.previous, s.coffeeId, handled.has(s.timestamp), s.diagnosis && s.diagnosis.headline])]);
+     s.grindSource, s.verdict, s.comparedTo, s.previous, s.coffeeId, s.tasteRead, handled.has(s.timestamp), s.diagnosis && s.diagnosis.headline])]);
   const typing = document.activeElement &&
     (document.activeElement.closest("#shotList") || document.activeElement.closest("#lastShot"));
   if (sig === shotSig || typing) return;
@@ -1732,11 +1732,13 @@ function grindRow(s) {
 const unsaved = (s, typed) => typed !== undefined && typed.trim() !== (s.grindSetting || "");
 
 // After a save. A box you emptied stays empty: last time's number mustn't come
-// back and be saved as carried.
-function grindSaved(ts) {
+// back and be saved as carried. A number typed while saving isn't saved yet.
+function grindSaved(ts, sent = "") {
   const d = {...draft(ts)};
-  if (d.grind !== undefined && !d.grind.trim()) d.emptied = true;
-  delete d.grind;
+  if (d.grind?.trim() === sent) {
+    if (!sent) d.emptied = true;
+    delete d.grind;
+  }
   drafts.set(ts, d);
 }
 
@@ -1773,7 +1775,7 @@ function rateBlock(s, lead) {
         <select class="prof" aria-label="Profile it ran on" data-ts="${ts}" dir="auto">${profileOptions(d.prof ?? s.profileName)}</select>
       </div>
       <div class="rrow">
-        <button class="btn primary rsave" data-ts="${ts}">Save &amp; update</button>
+        <button class="btn primary rsave" data-ts="${ts}"${tasteBusy.has(s.timestamp) ? " disabled" : ""}>Save &amp; update</button>
       </div>
     </details>
     <div class="rrow"><button class="btn rchart" data-ts="${ts}">curve</button></div>`;
@@ -1781,16 +1783,31 @@ function rateBlock(s, lead) {
 
 // The note box is in sight when the advice asks how it tasted.
 const tasteOpen = new Map();
+// Shots whose note is being saved, and those Gemini just failed on.
+const tasteBusy = new Set(), tasteErrors = new Map();
+const TASTE_WORDS = {astringent: "drying", stale: "stale beans"};
+
+// What Gemini understood, unless the note has been changed since.
+function tasteLine(s) {
+  const error = tasteErrors.get(s.timestamp), read = s.tasteRead;
+  if (error) return error;
+  if (!read || read.note !== (draft(s.timestamp).notes ?? s.notes ?? "").trim()) return "";
+  return read.tastes.length ? "I read this as: " + read.tastes.map(t => TASTE_WORDS[t] || t).join(", ")
+                            : "I couldn't find a taste fault in that note.";
+}
+
 function tasteRow(s) {
   const ts = esc(s.timestamp || ""), notes = draft(s.timestamp).notes ?? s.notes ?? "";
   const asked = /tasting note/i.test((s.diagnosis && s.diagnosis.headline) || "");
   const open = tasteOpen.get(s.timestamp) ?? (asked || !!notes);
+  const busy = tasteBusy.has(s.timestamp);
   return `<details class="taste" data-ts="${ts}"${open ? " open" : ""}>
     <summary><span>Taste</span><em>${notes ? "Your note" : "Add a note"}</em></summary>
     <div class="rrow">
-      <input class="notes" aria-label="Taste note" data-ts="${ts}" dir="auto" placeholder="sour? bitter? thin?" value="${esc(notes)}">
-      <button class="btn primary rsave" data-ts="${ts}">Save note</button>
+      <input class="notes" aria-label="Taste note" data-ts="${ts}" dir="auto" placeholder="How did it taste? Any words" value="${esc(notes)}">
+      <button class="btn primary rsave" data-ts="${ts}"${busy ? " disabled" : ""}>${busy ? "Reading…" : "Save note"}</button>
     </div>
+    <div class="muted tasteread" role="status">${esc(tasteLine(s))}</div>
   </details>`;
 }
 
@@ -1907,6 +1924,10 @@ function wireShot(scope, s) {
   for (const [cls, key] of [["grind","grind"], ["notes","notes"], ["yield","yield"], ["prof","prof"], ["fileas","coffee"]])
     scope.querySelectorAll(`.${cls}[data-ts="${ts}"]`).forEach(x => x.oninput = () => {
       keep(key, x.value);
+      if (key === "notes") {
+        tasteErrors.delete(ts);
+        x.closest(".taste").querySelector(".tasteread").textContent = tasteLine(s);
+      }
       if (key !== "grind") return;
       const row = x.closest("div");
       row.querySelector(".samelast").textContent = "";
@@ -1952,7 +1973,7 @@ async function saveVerdict(scope, s, btn) {
     const j = await (await fetch("/api/shots/verdict", {method:"POST",
       headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)})).json();
     if (j.error) alert(j.error);
-    else grindSaved(s.timestamp);
+    else grindSaved(s.timestamp, body.grindSetting);
   } catch (e) { alert(String(e)); }
   await redraw();
   all.forEach(b => b.disabled = false);
@@ -1961,12 +1982,12 @@ async function saveVerdict(scope, s, btn) {
 // Only the grind, so it can be kept without answering or opening "More".
 async function saveGrind(scope, s, btn) {
   btn.disabled = true;
+  const body = {timestamp: s.timestamp, ...grindFields(scope, s)};
   try {
     const j = await (await fetch("/api/shots/rate", {method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({timestamp: s.timestamp, ...grindFields(scope, s)})})).json();
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)})).json();
     if (j.error) alert(j.error);
-    else grindSaved(s.timestamp);
+    else grindSaved(s.timestamp, body.grindSetting);
   } catch (e) { alert(String(e)); }
   await redraw();
   btn.disabled = false;
@@ -1981,14 +2002,29 @@ async function rateShot(scope, s, btn) {
     ...grindFields(scope, s),
     yieldGrams: (scope.querySelector(`.yield[data-ts="${ts}"]`) || {}).value ?? null,
     profileName: (scope.querySelector(`.prof[data-ts="${ts}"]`) || {}).value ?? null};
-  const label = btn.textContent; btn.disabled = true; btn.textContent = "…";
+  const label = btn.textContent, noted = !!(body.notes || "").trim();
+  btn.disabled = true; btn.textContent = noted ? "Reading…" : "…";
+  tasteErrors.delete(ts);
+  if (noted) {
+    tasteBusy.add(ts);
+    // The shot's other save button waits too.
+    scope.querySelectorAll(`.rsave[data-ts="${ts}"]`).forEach(b => b.disabled = true);
+  }
   try {
     const j = await (await fetch("/api/shots/rate", {method:"POST",
       headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)})).json();
     if (j.error) alert(j.error);
-    else { grindSaved(ts); drafts.set(ts, {emptied: draft(ts).emptied}); }
+    else {
+      grindSaved(ts, body.grindSetting);
+      // Reading a note takes seconds: keep whatever was changed meanwhile.
+      const d = {...draft(ts)}, edited = d.notes !== undefined && d.notes !== body.notes;
+      for (const [key, sent] of [["notes","notes"], ["yield","yieldGrams"], ["prof","profileName"], ["rating","rating"]])
+        if (d[key] === body[sent]) delete d[key];
+      drafts.set(ts, d);
+      if (j.tasteError && !edited) tasteErrors.set(ts, j.tasteError);
+    }
   } catch (e) { alert(String(e)); }
-  finally { btn.disabled = false; btn.textContent = label; redraw(); }
+  finally { tasteBusy.delete(ts); btn.disabled = false; btn.textContent = label; redraw(); }
 }
 
 // A recipe verdict can be pushed; the push flow (preview + confirm) is unchanged.
@@ -2587,9 +2623,23 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "No shot with that timestamp."}, status=404)
             return
 
+        reply, note = {}, shot.get("notes")
+        if ("notes" in updates and note and not diagnose.taste_from_notes(note)
+                and (shot.get("tasteRead") or {}).get("note") != note
+                and vision.can_read_notes()):
+            read = {}
+            try:
+                read["tasteRead"] = {"note": note, "tastes": vision.read_taste_note(note)}
+            except Exception as exc:
+                log.warning("Couldn't read a taste note: %s", type(exc).__name__)
+                reply["tasteError"] = ("Saved. Gemini couldn't read the note just now, so this "
+                                       "advice doesn't use it. Save again to retry.")
+            # The shot may have been edited while Gemini was thinking.
+            shot = shots.annotate_shot(self.data_dir, ts, **read) or shot
+
         result = diagnose.for_shot(self.data_dir, shot)
         shots.annotate_shot(self.data_dir, ts, diagnosis=diagnose.stored(result))
-        self._send_json({"diagnosis": result})
+        self._send_json({**reply, "diagnosis": result})
 
     def _prefs_payload(self) -> dict:
         current = prefs.load(self.data_dir)

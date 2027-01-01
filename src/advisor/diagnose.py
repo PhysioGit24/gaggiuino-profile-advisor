@@ -23,7 +23,9 @@ cup. When that can't be read it says so rather than falling back on the average.
 never how it *tasted*, and the two diverge exactly where it matters: a slow shot
 that tastes sour is channeling, a slow shot that tastes bitter is too fine.
 Identical traces, opposite advice. So taste words are mined from the shot's
-notes; with none, the diagnosis stays on flow and says so rather than guessing.
+notes, or, when the word list finds none, taken from Gemini's stored reading of
+that note (`taste_of`). With neither, the diagnosis stays on flow and says so
+rather than guessing.
 
 **A shot you liked needs no fixing.** Rated 4 or 5 with no complaint in the
 notes, it is left alone whatever the clock or the curve say.
@@ -157,6 +159,15 @@ def taste_from_notes(notes: str | None) -> set[str]:
     text = re.sub(r"\s+", " ", str(notes).lower())
     return {label for label, pattern in _TASTE_RES.items()
             if any(not m.group(1) for m in pattern.finditer(text))}
+
+
+def taste_of(shot: dict[str, Any]) -> set[str]:
+    """The word list's answer, else Gemini's stored reading of this same note."""
+    found = taste_from_notes(shot.get("notes"))
+    read = shot.get("tasteRead") or {}
+    if not found and read.get("note") == shot.get("notes"):
+        return set(read.get("tastes") or [])
+    return found
 
 
 def derive_flow(trace: dict[str, Any], smooth: int = 5) -> list[float | None]:
@@ -433,7 +444,7 @@ def diagnose(
     and a bag two months old explains an astringency the grinder can't fix.
     """
     facts = summarize(shot, profile)
-    taste = taste_from_notes(shot.get("notes"))
+    taste = taste_of(shot)
     history = history or []
     coffee = coffee or {}
     target = target_yield_grams or facts["authoredYieldGrams"]
@@ -624,6 +635,14 @@ def diagnose(
              "Still sour, so try extraction temperature." if unknown else
              "Still sour at a sensible flow rate, so it's extraction temperature, not grind."],
             secondary="If it's still sour next time, widen the ratio a little.",
+        )
+    if {"bitter", "thin"} <= taste:
+        return result(
+            "recipe_shorter",
+            f"{lead} — try a shorter ratio.",
+            [_timing_line(facts, target),
+             "Thin and bitter together: less water in the cup makes it stronger and leaves "
+             "out the bitter end of the shot."],
         )
     if "bitter" in taste:
         return result(

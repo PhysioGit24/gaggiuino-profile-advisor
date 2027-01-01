@@ -507,6 +507,32 @@ def test_a_complaint_outranks_the_rating():
     assert d["change"] == "recipe_hotter", d["headline"]
 
 
+def test_thin_and_bitter_together_means_less_water():
+    on = diagnose.diagnose({**_on_target(), "notes": "thin and harsh"}, BLOOMING, target_yield_grams=45.0)
+    assert on["change"] == "recipe_shorter", on["headline"]
+    assert on["suggested"]["yieldGrams"] < on["facts"]["yieldGrams"]
+    for note, change in (("bitter", "recipe_cooler"), ("thin", "recipe_shorter")):
+        d = diagnose.diagnose({**_on_target(), "notes": note}, BLOOMING, target_yield_grams=45.0)
+        assert d["change"] == change, (note, d["headline"])
+
+
+def test_thin_and_bitter_does_not_outrank_the_curve():
+    for shot, change in ((_gusher(), "grind_finer"), (_choked(), "grind_coarser"),
+                         (_channeling(), "distribution")):
+        d = diagnose.diagnose({**shot, "notes": "thin and harsh"}, BLOOMING, target_yield_grams=45.0)
+        assert d["change"] == change, d["headline"]
+
+
+def test_a_stored_reading_counts_only_for_its_note_and_after_the_word_list():
+    read = {"note": "kind of lemon juice", "tastes": ["sour"]}
+    shot = {**_on_target(), "notes": "kind of lemon juice", "tasteRead": read}
+    assert diagnose.taste_of(shot) == {"sour"}
+    assert diagnose.diagnose(shot, BLOOMING, target_yield_grams=45.0)["change"] == "recipe_hotter"
+    for note in ("like aspirin", None):
+        assert diagnose.taste_of({**shot, "notes": note}) == set()
+    assert diagnose.taste_of({**shot, "notes": "bitter", "tasteRead": {**read, "note": "bitter"}}) == {"bitter"}
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

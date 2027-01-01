@@ -398,6 +398,8 @@ def shot_summary(shot: dict[str, Any]) -> dict[str, Any]:
         "targetTemperatureC": shot.get("targetTemperatureC"),
         "rating": shot.get("rating"),
         "notes": shot.get("notes"),
+        # Gemini's reading of a note the word list couldn't read.
+        "tasteRead": shot.get("tasteRead"),
         "grindSetting": shot.get("grindSetting"),
         # "typed", or "carried" when the pre-filled number was left alone.
         "grindSource": shot.get("grindSource"),

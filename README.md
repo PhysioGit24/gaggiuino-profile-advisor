@@ -226,6 +226,16 @@ weight gets the right one in grams, and time runs along the bottom in seconds.
 Commanded pressure and flow are drawn dashed behind the measured ones, so you
 can see where the puck disagreed with the profile.
 
+A note can be in any words and any language. The app reads the common English taste
+words itself. When it finds none and `GEMINI_API_KEY` is set, it asks Gemini (always
+`gemini-3.5-flash-lite`, whichever provider reads photos) which tastes the note names,
+and shows "I read this as: …" so you can reword a wrong reading. Gemini only
+translates; the app decides the change. Only the note's text is sent, and on the free
+tier Google may use it to improve its products
+([pricing page](https://ai.google.dev/gemini-api/docs/pricing)). The key is optional:
+without it the note is still saved and the advice still appears. The CLI never asks
+Gemini.
+
 There are fields worth filling in: **notes** (the taste
 words are what give the verdict its direction), **grind**, and **yield in grams**
 — on a machine with no working scale feed, the yield you weighed is the only
@@ -454,7 +464,8 @@ to check, and nothing is saved until you tap its **Save**. Only what is printed 
 bag is filled in; if the roast level or name isn't there, the card asks you for it.
 Typing a coffee in works without any key.
 
-**A free Gemini key.** Sign in at [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
+**A free Gemini key.** The same key also reads [taste notes](#diagnosing-a-shot) in
+your own words. Sign in at [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
 with a Google account and create a key. Put it where the app runs, then restart it:
 
 | How you run it | Where the line `GEMINI_API_KEY=your-key` goes | Then run |

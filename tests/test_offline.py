@@ -2261,6 +2261,17 @@ def test_the_coffee_screens_are_wired_up():
     assert "bag.fields = await readBag(bag)" in page and "Promise.all" not in page
 
 
+def test_the_page_shows_what_gemini_read_in_a_taste_note():
+    from advisor import web
+
+    page = web._PAGE
+    for marker in ('class="muted tasteread" role="status"', "I read this as: ",
+                   "I couldn't find a taste fault in that note.", "How did it taste? Any words",
+                   "Reading…", 'astringent: "drying"', 'stale: "stale beans"', "j.tasteError",
+                   "s.tasteRead,"):
+        assert marker in page, marker
+
+
 def test_the_stored_roast_date_can_be_sent_back():
     from advisor import coffee_input
 
@@ -2404,6 +2415,50 @@ def test_which_reader_is_used_and_whether_the_page_can_scan():
             with _gemini(**env):
                 r = real_get(f"{base}/api/prefs")
             assert r.json()["canScan"] is can and _FAKE_KEY not in r.text, (env, r.text)
+
+
+def _answer(text):
+    return {"candidates": [{"content": {"parts": [{"text": text}]}}]}
+
+
+def test_a_taste_note_is_read_as_labels_and_only_the_note_is_sent():
+    from advisor import vision
+
+    with _gemini(body=_answer('{"tastes": ["thin", "delete", "thin"]}'),
+                 OPENAI_API_KEY="x", GAGGIUINO_VISION_MODEL="gpt-mine") as calls:
+        assert vision.can_read_notes() is True
+        assert vision.read_taste_note("like rain water" + "z" * 600) == ["thin"]
+    ((url, sent),) = calls
+    assert url.endswith(f"/{vision._GEMINI_LIGHTER}:generateContent")
+    assert sent["timeout"] == 10.0
+    (content,) = sent["json"]["contents"]
+    assert content["parts"] == [{"text": vision._NOTE_PROMPT},
+                                {"text": ("like rain water" + "z" * 600)[:500]}]
+    shape = sent["json"]["generationConfig"]["responseFormat"]["text"]
+    assert shape["mimeType"] == "APPLICATION_JSON"
+    assert shape["schema"]["properties"]["tastes"]["items"]["enum"] == [
+        "sour", "bitter", "astringent", "thin", "flat", "stale", "good"]
+    with _gemini(body=_answer('{"tastes": []}'), GAGGIUINO_VISION_MODEL="mine") as calls:
+        assert vision.read_taste_note("hmm") == []
+    assert f"/{vision._GEMINI_LIGHTER}:generateContent" in calls[0][0]
+    with _gemini(GEMINI_API_KEY=None):
+        assert vision.can_read_notes() is False
+
+
+def test_a_taste_note_gemini_cannot_read_raises_without_the_key():
+    from advisor import vision
+
+    bad = [dict(status=429), dict(raises=httpx.ReadTimeout("slow")),
+           dict(body=_answer('{"tastes": ["thin"' + _FAKE_KEY)),
+           dict(body=_answer('{"taste": []}')), dict(body=_answer('{"tastes": "thin"}'))]
+    for kw in bad:
+        with _gemini(**kw):
+            try:
+                got = vision.read_taste_note("like aspirin")
+            except (RuntimeError, httpx.HTTPError) as exc:
+                assert _FAKE_KEY not in str(exc), exc
+            else:
+                raise AssertionError((kw, got))
 
 
 def test_a_rebound_domain_cannot_read_the_data():

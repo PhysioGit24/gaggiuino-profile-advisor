@@ -527,6 +527,80 @@ def test_rating_a_shot_replaces_its_automatic_diagnosis():
         httpd.server_close()
 
 
+def test_gemini_reads_only_what_the_word_list_cannot_and_the_note_is_never_lost():
+    import os
+    from http.server import ThreadingHTTPServer
+
+    from advisor import vision, web
+
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    shots.save_shot(data_dir, "bean", {"timestamp": "1"})
+    handler = type("H", (web._Handler,), {"data_dir": data_dir, "machine_host": "127.0.0.1:9"})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    calls, during = [], []
+
+    def read(note):
+        calls.append(note)
+        assert shots.list_shots(data_dir)[0]["notes"] == note, "saved before asking"
+        for edit in during:
+            shots.annotate_shot(data_dir, "1", notes=edit)
+        if "boom" in note:
+            raise RuntimeError("secret detail")
+        return [] if "odd" in note else ["sour"]
+
+    def save(note, ts="1"):
+        r = httpx.post(f"http://127.0.0.1:{httpd.server_address[1]}/api/shots/rate",
+                       json={"timestamp": ts, "notes": note})
+        return r.json()
+
+    def saved():
+        return shots.list_shots(data_dir)[0]
+
+    real, key = vision.read_taste_note, os.environ.pop("GEMINI_API_KEY", None)
+    vision.read_taste_note = read
+    try:
+        save("kind of lemon juice")
+        assert calls == [] and saved()["notes"] == "kind of lemon juice"
+        os.environ["GEMINI_API_KEY"] = "dummy"
+        assert "No shot" in save("lemon juice", ts="2")["error"] and calls == []
+        save("sour")
+        assert calls == []
+        for _ in range(2):
+            assert save("kind of lemon juice")["diagnosis"]["taste"] == ["sour"]
+        assert calls == ["kind of lemon juice"]
+        assert saved()["tasteRead"] == {"note": "kind of lemon juice", "tastes": ["sour"]}
+        assert shots.shot_summary(saved())["tasteRead"] == saved()["tasteRead"]
+
+        for _ in range(2):
+            save("odd one")
+        assert calls[1:] == ["odd one"] and saved()["tasteRead"]["tastes"] == []
+
+        r = save("boom juice")
+        assert r["tasteError"].startswith("Saved.") and "secret" not in str(r)
+        assert saved()["notes"] == "boom juice" and r["diagnosis"]["taste"] == []
+
+        during.append("bitter")
+        for note in ("lemonade", "boom again"):
+            assert save(note)["diagnosis"]["taste"] == ["bitter"], note
+        during.clear()
+
+        shots.annotate_shot(data_dir, "1", notes="never read")
+        n = len(calls)
+        httpx.post(f"http://127.0.0.1:{httpd.server_address[1]}/api/shots/rate",
+                   json={"timestamp": "1", "grindSetting": "5"})
+        assert len(calls) == n, "a grind-only save asks nothing"
+
+        assert save("")["diagnosis"]["taste"] == [] and len(calls) == n
+    finally:
+        vision.read_taste_note = real
+        os.environ.pop("GEMINI_API_KEY", None)
+        if key is not None:
+            os.environ["GEMINI_API_KEY"] = key
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_a_verdict_is_saved_changed_cleared_and_checked():
     import threading
     from http.server import ThreadingHTTPServer
