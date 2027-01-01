@@ -120,14 +120,14 @@ New optional field on a shot: `tasteRead` = `{"note": str, "tastes": [str]}`.
 ### 4. Show what it understood
 Files: `web.py`, `tests/test_offline.py`
 
-- [ ] Under the note box, only when Gemini read it: "I read this as: thin, bitter". With an
+- [x] Under the note box, only when Gemini read it: "I read this as: thin, bitter". With an
   empty reading: "I couldn't find a taste fault in that note." Hide it while the note being
   typed differs from the one read. `good` is shown as "good", `stale` as "stale beans",
   `astringent` as "drying".
-- [ ] The box's placeholder becomes "How did it taste? Any words". The button shows "Reading…"
+- [x] The box's placeholder becomes "How did it taste? Any words". The button shows "Reading…"
   while saving. `tasteError` appears in the same place, not as an alert.
-- [ ] Add `tasteRead` to the signature in `renderShots`, so the line appears on refresh.
-- [ ] Check at 390x844 against the mock with Gemini stubbed: an English note, a Hebrew note, a
+- [x] Add `tasteRead` to the signature in `renderShots`, so the line appears on refresh.
+- [x] Check at 390x844 against the mock with Gemini stubbed: an English note, a Hebrew note, a
   failure, and a half-typed note surviving the 2-second refresh. Nothing is pushed until the
   existing confirm is tapped.
 

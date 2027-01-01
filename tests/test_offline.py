@@ -2261,6 +2261,17 @@ def test_the_coffee_screens_are_wired_up():
     assert "bag.fields = await readBag(bag)" in page and "Promise.all" not in page
 
 
+def test_the_page_shows_what_gemini_read_in_a_taste_note():
+    from advisor import web
+
+    page = web._PAGE
+    for marker in ('class="muted tasteread" role="status"', "I read this as: ",
+                   "I couldn't find a taste fault in that note.", "How did it taste? Any words",
+                   "Reading…", 'astringent: "drying"', 'stale: "stale beans"', "j.tasteError",
+                   "s.tasteRead,"):
+        assert marker in page, marker
+
+
 def test_the_stored_roast_date_can_be_sent_back():
     from advisor import coffee_input
 

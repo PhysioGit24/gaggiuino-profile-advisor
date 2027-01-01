@@ -1594,7 +1594,7 @@ function renderShots(shots) {
   $("olderBtn").style.display = !noOlder && (shots.length >= 10 || older.length) ? "" : "none";
   const sig = JSON.stringify([[...handled].length, days, savedCoffees.map(c => c.id), all.map(s =>
     [s.timestamp, s.rating, s.notes, s.grindSetting, s.yieldGrams, s.profileName,
-     s.grindSource, s.verdict, s.comparedTo, s.previous, s.coffeeId, handled.has(s.timestamp), s.diagnosis && s.diagnosis.headline])]);
+     s.grindSource, s.verdict, s.comparedTo, s.previous, s.coffeeId, s.tasteRead, handled.has(s.timestamp), s.diagnosis && s.diagnosis.headline])]);
   const typing = document.activeElement &&
     (document.activeElement.closest("#shotList") || document.activeElement.closest("#lastShot"));
   if (sig === shotSig || typing) return;
@@ -1781,16 +1781,31 @@ function rateBlock(s, lead) {
 
 // The note box is in sight when the advice asks how it tasted.
 const tasteOpen = new Map();
+// Shots whose note is being saved, and those Gemini just failed on.
+const tasteBusy = new Set(), tasteErrors = new Map();
+const TASTE_WORDS = {astringent: "drying", stale: "stale beans"};
+
+// What Gemini understood, unless the note has been changed since.
+function tasteLine(s) {
+  const error = tasteErrors.get(s.timestamp), read = s.tasteRead;
+  if (error) return error;
+  if (!read || read.note !== (draft(s.timestamp).notes ?? s.notes ?? "").trim()) return "";
+  return read.tastes.length ? "I read this as: " + read.tastes.map(t => TASTE_WORDS[t] || t).join(", ")
+                            : "I couldn't find a taste fault in that note.";
+}
+
 function tasteRow(s) {
   const ts = esc(s.timestamp || ""), notes = draft(s.timestamp).notes ?? s.notes ?? "";
   const asked = /tasting note/i.test((s.diagnosis && s.diagnosis.headline) || "");
   const open = tasteOpen.get(s.timestamp) ?? (asked || !!notes);
+  const busy = tasteBusy.has(s.timestamp);
   return `<details class="taste" data-ts="${ts}"${open ? " open" : ""}>
     <summary><span>Taste</span><em>${notes ? "Your note" : "Add a note"}</em></summary>
     <div class="rrow">
-      <input class="notes" aria-label="Taste note" data-ts="${ts}" dir="auto" placeholder="sour? bitter? thin?" value="${esc(notes)}">
-      <button class="btn primary rsave" data-ts="${ts}">Save note</button>
+      <input class="notes" aria-label="Taste note" data-ts="${ts}" dir="auto" placeholder="How did it taste? Any words" value="${esc(notes)}">
+      <button class="btn primary rsave" data-ts="${ts}"${busy ? " disabled" : ""}>${busy ? "Reading…" : "Save note"}</button>
     </div>
+    <div class="muted tasteread" role="status">${esc(tasteLine(s))}</div>
   </details>`;
 }
 
@@ -1907,6 +1922,10 @@ function wireShot(scope, s) {
   for (const [cls, key] of [["grind","grind"], ["notes","notes"], ["yield","yield"], ["prof","prof"], ["fileas","coffee"]])
     scope.querySelectorAll(`.${cls}[data-ts="${ts}"]`).forEach(x => x.oninput = () => {
       keep(key, x.value);
+      if (key === "notes") {
+        tasteErrors.delete(ts);
+        x.closest(".taste").querySelector(".tasteread").textContent = tasteLine(s);
+      }
       if (key !== "grind") return;
       const row = x.closest("div");
       row.querySelector(".samelast").textContent = "";
@@ -1981,14 +2000,23 @@ async function rateShot(scope, s, btn) {
     ...grindFields(scope, s),
     yieldGrams: (scope.querySelector(`.yield[data-ts="${ts}"]`) || {}).value ?? null,
     profileName: (scope.querySelector(`.prof[data-ts="${ts}"]`) || {}).value ?? null};
-  const label = btn.textContent; btn.disabled = true; btn.textContent = "…";
+  const label = btn.textContent, noted = !!(body.notes || "").trim();
+  btn.disabled = true; btn.textContent = noted ? "Reading…" : "…";
+  tasteErrors.delete(ts);
+  if (noted) tasteBusy.add(ts);
   try {
     const j = await (await fetch("/api/shots/rate", {method:"POST",
       headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)})).json();
     if (j.error) alert(j.error);
-    else { grindSaved(ts); drafts.set(ts, {emptied: draft(ts).emptied}); }
+    else {
+      grindSaved(ts);
+      // Reading a note takes seconds: keep what was typed in it meanwhile.
+      const {emptied, notes} = draft(ts), edited = notes !== undefined && notes !== body.notes;
+      drafts.set(ts, edited ? {emptied, notes} : {emptied});
+      if (j.tasteError && !edited) tasteErrors.set(ts, j.tasteError);
+    }
   } catch (e) { alert(String(e)); }
-  finally { btn.disabled = false; btn.textContent = label; redraw(); }
+  finally { tasteBusy.delete(ts); btn.disabled = false; btn.textContent = label; redraw(); }
 }
 
 // A recipe verdict can be pushed; the push flow (preview + confirm) is unchanged.
