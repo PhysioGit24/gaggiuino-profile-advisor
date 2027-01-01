@@ -121,17 +121,19 @@ goes back to its own default (Zer0) at power-on, and nothing switched it again.
 Files: `capture.py`, `web.py`, `tests/test_poller.py`, `tests/test_integration.py`, `README.md`,
 `CLAUDE.md` safety line
 
-- [ ] `Watcher(on_boot=...)`, next to `on_shot`. Called once per power-on, decided from `upTime`:
+- [x] `Watcher(on_boot=...)`, next to `on_shot`. Called once per power-on, decided from `upTime`:
   lower than the last one seen, or the first one seen and under 120 s. A WiFi drop, a slow
   reply, an app restart beside a machine that has been on a while, or a new address on a
   long-running machine must not trigger it: a profile picked on the touchscreen stays.
-- [ ] It runs in its own daemon thread, so polling and shot capture never wait for it.
-- [ ] `web.select_active(data_dir, host) -> dict | None`: the lookup now inside
+- [x] It runs in its own daemon thread, so polling and shot capture never wait for it.
+- [x] `web.select_active(data_dir, host) -> dict | None`: the lookup now inside
   `_handle_active_coffee` moved out, reading the saved active coffee. Used by both.
-- [ ] On `offline` it tries again, 3 times in all, 10 s apart, reading the active coffee afresh each
+- [x] On `offline` it tries again, 3 times in all, 10 s apart, reading the active coffee afresh each
   time. Anything else ends it. The result is logged. It doesn't count as activity for the
   power timer.
-- [ ] Tests: each trigger and non-trigger above; power-on selects the chosen coffee on the mock;
+- [x] Tests: each trigger and non-trigger above; power-on selects the chosen coffee on the mock;
   no coffee chosen, or not on the machine, sends no POST; a shot already running isn't
   interrupted; offline then back is retried.
-- [ ] Docs, review, pull request.
+- [x] Docs, review, pull request.
+
+Not done: the `CLAUDE.md` safety line, left for Eshed to approve.
