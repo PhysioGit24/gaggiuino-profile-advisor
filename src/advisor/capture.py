@@ -119,6 +119,7 @@ OVER_PRESSURE_GRACE = 5.0     # sustained, not a transient spike
 MAX_TRACE_SAMPLES = 2400      # ~4 min at 10 Hz, then decimate
 SAVE_RETRY_S = 30.0           # between attempts to write a shot that wouldn't save
 RECONNECT_S = 60.0            # shorter drops are stalls, e.g. a bad SD card, not a new connection
+BOOTED_S = 120        # an upTime under this, seen for the first time, is a power-on
 
 # Sampling. Diagnosis differentiates the weight curve to recover flow (the
 # firmware sends none), and differentiating amplifies noise, so sample rate is
@@ -803,8 +804,9 @@ class Watcher:
                  active_interval: float = ACTIVE_INTERVAL,
                  idle_timeout_s: float | None = None,
                  max_shot_s: float | None = None,
-                 activity_arm_g: float | None = None, on_shot=None) -> None:
+                 activity_arm_g: float | None = None, on_shot=None, on_boot=None) -> None:
         self.data_dir = data_dir
+        self._on_boot = on_boot   # called once per power-on, in its own thread
         self._on_shot = on_shot or (lambda: None)   # called as a shot starts and ends
         self._meta: dict[str, Any] | None = None
         # Finished shots that couldn't be written, with the coffee each is for.
@@ -866,12 +868,24 @@ class Watcher:
 
     def _count_connection(self, host: str, raw: dict[str, Any], now: float) -> None:
         up = _first_num(raw, ("upTime",))
-        if (host != self._reached_host or now - self._seen >= RECONNECT_S
-                or (up is not None and self._uptime is not None and up < self._uptime)):
+        new_host = host != self._reached_host
+        last = None if new_host else self._uptime
+        if (new_host or now - self._seen >= RECONNECT_S
+                or (up is not None and last is not None and up < last)):
             self.connections += 1
+        # upTime alone says "power-on": a drop or a new address doesn't.
+        booted = up is not None and (up < BOOTED_S if last is None else up < last)
         self._reached_host = host
-        if up is not None:
+        if new_host or up is not None:
             self._uptime = up
+        if booted and self._on_boot:
+            threading.Thread(target=self._boot, name="gaggiuino-boot", daemon=True).start()
+
+    def _boot(self) -> None:
+        try:
+            self._on_boot()
+        except Exception:
+            log.exception("The power-on action failed.")
 
     def idle(self) -> bool:
         """Seen just now with nothing going on and every shot saved."""

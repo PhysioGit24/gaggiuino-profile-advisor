@@ -2856,12 +2856,9 @@ class _Handler(BaseHTTPRequestHandler):
             body.get("profileSource", ""),
         )
         reply = {"activeCoffee": state}
-        record = store.load_by_shot_id(self.data_dir, state["coffeeId"])
-        if record:
-            reply["machine"] = machine.select_for_bean(
-                self.machine_host, self.data_dir,
-                machine.profile_name_for(record.get("name", ""), record.get("roaster", "")),
-                state["profileSource"], state["profileName"])
+        switched = select_active(self.data_dir, self.machine_host)
+        if switched:
+            reply["machine"] = switched
         self._send_json(reply)
 
     def _handle_shot_verdict(self):
@@ -3033,6 +3030,34 @@ def _fill_library(data_dir: pathlib.Path, watcher: "capture.Watcher",
         stop.wait(interval)
 
 
+def select_active(data_dir: pathlib.Path, host: str) -> dict | None:
+    """Switch the machine to the saved active coffee's profile, if there is one."""
+    state = shots.get_active_coffee(data_dir)
+    record = state and store.load_by_shot_id(data_dir, state["coffeeId"])
+    if not record:
+        return None
+    return machine.select_for_bean(
+        host, data_dir,
+        machine.profile_name_for(record.get("name", ""), record.get("roaster", "")),
+        state.get("profileSource", ""), state.get("profileName", ""))
+
+
+BOOT_RETRY_S = 10
+
+
+def switch_on_boot(data_dir: pathlib.Path, host) -> dict | None:
+    """The machine comes on with its own default profile: put the chosen coffee's
+    back. `host` is a function, as the address can change between tries."""
+    for attempt in range(3):
+        if attempt:
+            time.sleep(BOOT_RETRY_S)
+        result = select_active(data_dir, host())
+        if not result or result["status"] != "offline":
+            break
+    log.info("Machine turned on: %s", result["message"] if result else "no coffee chosen.")
+    return result
+
+
 def serve(host: str, port: int, data_dir: pathlib.Path, machine_host: str) -> None:
     """Start the local web UI (blocks until Ctrl-C)."""
     _Handler.data_dir = data_dir
@@ -3046,7 +3071,9 @@ def serve(host: str, port: int, data_dir: pathlib.Path, machine_host: str) -> No
 
     # Background shot-capture watcher — records brews from the live machine.
     guard = power.build_guard(data_dir)
-    watcher = capture.Watcher(data_dir, machine_host, on_shot=guard.touch)
+    watcher = capture.Watcher(
+        data_dir, machine_host, on_shot=guard.touch,
+        on_boot=lambda: switch_on_boot(data_dir, lambda: _Handler.machine_host))
     watcher.start()
     _Handler.watcher = watcher
     card_import = card.AutoImport(watcher)  # fills in shots live capture missed

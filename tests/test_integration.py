@@ -1109,6 +1109,117 @@ def _restart(httpd):
     httpd.state.script_i = 0
 
 
+def test_only_a_power_on_counts_as_one():
+    booted = threading.Semaphore(0)
+    w = capture.Watcher(pathlib.Path(tempfile.mkdtemp()), "a", on_boot=booted.release)
+
+    def boots(up, now, host="a"):
+        w._count_connection(host, {} if up is None else {"upTime": up}, now)
+        w._seen = now
+        return booted.acquire(timeout=0.2)
+
+    assert not boots("500", 1.0), "the app restarted beside a machine that was on"
+    assert not boots("530", 31.0), "a slow reply, upTime still rising"
+    assert not boots("900", 400.0), "a long WiFi drop"
+    assert not boots(None, 401.0) and not boots("junk", 402.0)
+    assert boots("5", 410.0), "lower than before: turned off and on"
+    assert not boots("35", 440.0), "once per power-on"
+    assert not boots("300", 441.0, host="b"), "another address, on a while"
+    assert not boots("200", 442.0, host="c"), "lower, but another address"
+    assert not boots(None, 443.0, host="d") and not boots("150", 444.0, host="d")
+    assert boots("60", 445.0, host="e"), "another address, just turned on"
+
+    first = capture.Watcher(pathlib.Path(tempfile.mkdtemp()), "a", on_boot=booted.release)
+    first._count_connection("a", {"upTime": "40"}, 1.0)
+    assert booted.acquire(timeout=1), "first sight of a machine that has just come on"
+
+
+def test_a_failing_or_slow_boot_action_never_holds_up_the_watcher():
+    release, ran = threading.Event(), threading.Event()
+
+    def boom():
+        ran.set()
+        release.wait(5)
+        raise RuntimeError("no")
+
+    httpd, host = mock_gaggiuino.start_in_thread()
+    _restart(httpd)
+    w = capture.Watcher(pathlib.Path(tempfile.mkdtemp()), host, idle_interval=0.05, on_boot=boom)
+    w.start()
+    try:
+        assert ran.wait(5)
+        seen = w._seen
+        _until(lambda: w._seen > seen)      # still polling while it runs
+        release.set()
+        seen = w._seen
+        _until(lambda: w._seen > seen)      # and after it raised
+        assert w._thread.is_alive()
+    finally:
+        release.set()
+        w.stop()
+        w._thread.join(5)
+        httpd.shutdown()
+
+
+def test_turning_the_machine_on_selects_the_chosen_coffee():
+    from advisor import web
+
+    name = "Invented Hill · Nobody v2"
+    with _chooser() as (choose, posts, httpd, handler, ids):
+        shots.set_active_coffee(handler.data_dir, "invented-hill-nobody")
+        _restart(httpd)
+        done = threading.Event()
+
+        def on_boot():
+            web.switch_on_boot(handler.data_dir, lambda: handler.machine_host)
+            done.set()
+
+        w = capture.Watcher(handler.data_dir, handler.machine_host, idle_interval=0.05, on_boot=on_boot)
+        w.start()
+        try:
+            assert done.wait(10)
+        finally:
+            w.stop()
+            w._thread.join(5)
+        assert posts() == [f"/api/profile-select/{ids[name]}"]
+
+
+def test_turning_the_machine_on_sends_nothing_when_it_should_not():
+    from advisor import web
+
+    with _chooser() as (choose, posts, httpd, handler, ids):
+        host = lambda: handler.machine_host
+        assert web.switch_on_boot(handler.data_dir, host) is None, "no coffee chosen"
+        shots.set_active_coffee(handler.data_dir, "invented-hill-nobody")
+        httpd.state.script = [{"profileId": "1", "brewActive": True}]
+        assert web.switch_on_boot(handler.data_dir, host)["status"] == "busy"
+        httpd.state.profiles = [p for p in httpd.state.profiles if "Hill" not in p["name"]]
+        assert web.switch_on_boot(handler.data_dir, host)["status"] == "needsPush"
+        assert posts() == []
+
+
+def test_an_offline_machine_is_tried_three_times():
+    from advisor import web
+
+    real, web.BOOT_RETRY_S = web.BOOT_RETRY_S, 0.01
+    try:
+        with _chooser() as (choose, posts, httpd, handler, ids):
+            shots.set_active_coffee(handler.data_dir, "invented-hill-nobody")
+            tries = []
+
+            def host(answers_on):
+                tries.append(1)
+                return handler.machine_host if len(tries) >= answers_on else "127.0.0.1:9"
+
+            assert web.switch_on_boot(handler.data_dir, lambda: host(4))["status"] == "offline"
+            assert len(tries) == 3 and posts() == []
+            tries.clear()
+            assert web.switch_on_boot(handler.data_dir, lambda: host(3))["status"] == "selected"
+            assert len(posts()) == 1
+    finally:
+        web.BOOT_RETRY_S = real
+
+
 def test_only_a_restart_a_long_drop_or_a_new_address_is_a_new_connection():
     w = capture.Watcher(pathlib.Path(tempfile.mkdtemp()), "a")
 
