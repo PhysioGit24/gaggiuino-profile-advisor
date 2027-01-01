@@ -567,11 +567,10 @@ def test_gemini_reads_only_what_the_word_list_cannot_and_the_note_is_never_lost(
         save("sour")
         assert calls == []
         for _ in range(2):
-            save("kind of lemon juice")
+            assert save("kind of lemon juice")["diagnosis"]["taste"] == ["sour"]
         assert calls == ["kind of lemon juice"]
         assert saved()["tasteRead"] == {"note": "kind of lemon juice", "tastes": ["sour"]}
         assert shots.shot_summary(saved())["tasteRead"] == saved()["tasteRead"]
-        assert saved()["diagnosis"]["headline"] == save("sour")["diagnosis"]["headline"]
 
         for _ in range(2):
             save("odd one")
@@ -586,7 +585,12 @@ def test_gemini_reads_only_what_the_word_list_cannot_and_the_note_is_never_lost(
             assert save(note)["diagnosis"]["taste"] == ["bitter"], note
         during.clear()
 
+        shots.annotate_shot(data_dir, "1", notes="never read")
         n = len(calls)
+        httpx.post(f"http://127.0.0.1:{httpd.server_address[1]}/api/shots/rate",
+                   json={"timestamp": "1", "grindSetting": "5"})
+        assert len(calls) == n, "a grind-only save asks nothing"
+
         assert save("")["diagnosis"]["taste"] == [] and len(calls) == n
     finally:
         vision.read_taste_note = real
