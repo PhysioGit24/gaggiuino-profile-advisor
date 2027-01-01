@@ -118,6 +118,7 @@ OVER_PRESSURE_GRACE = 5.0     # sustained, not a transient spike
 # Cap the trace so a wedged shot can't grow memory without bound.
 MAX_TRACE_SAMPLES = 2400      # ~4 min at 10 Hz, then decimate
 SAVE_RETRY_S = 30.0           # between attempts to write a shot that wouldn't save
+RECONNECT_S = 60.0            # shorter drops are stalls, e.g. a bad SD card, not a new connection
 
 # Sampling. Diagnosis differentiates the weight curve to recover flow (the
 # firmware sends none), and differentiating amplifies noise, so sample rate is
@@ -822,7 +823,10 @@ class Watcher:
         self._online = False
         self._latest: dict[str, Any] | None = None
         self._seen = 0.0  # when _latest arrived
-        self.connections = 0  # offline-to-online changes, so a brief drop isn't missed
+        # First contact, a new address, a restart, or back after RECONNECT_S.
+        self.connections = 0
+        self._reached_host: str | None = None
+        self._uptime: float | None = None
         self.saves = 0  # shots written, each a reason to check the card
         self._capturing = False
         self._last_shot: dict[str, Any] | None = None
@@ -859,6 +863,15 @@ class Watcher:
             self._online = False
             self._last_error = None
             self._logged_keys = False
+
+    def _count_connection(self, host: str, raw: dict[str, Any], now: float) -> None:
+        up = _first_num(raw, ("upTime",))
+        if (host != self._reached_host or now - self._seen >= RECONNECT_S
+                or (up is not None and self._uptime is not None and up < self._uptime)):
+            self.connections += 1
+        self._reached_host = host
+        if up is not None:
+            self._uptime = up
 
     def idle(self) -> bool:
         """Seen just now with nothing going on and every shot saved."""
@@ -1131,6 +1144,7 @@ class Watcher:
             # Retried whether or not the machine is still on.
             if self._unsaved and self.detector.builder is None and cycle_started >= self._save_retry_at:
                 self._save_pending()
+            host = self.host
             try:
                 raw = self._fetch()
             except Exception as exc:
@@ -1168,8 +1182,7 @@ class Watcher:
             if self._last_error is not None:
                 log.info("Connected to the machine at %s.", self.host)
             with self._lock:
-                if not self._online:
-                    self.connections += 1
+                self._count_connection(host, raw, time.monotonic())
                 self._online = True
                 self._last_error = None
                 self._latest = s
